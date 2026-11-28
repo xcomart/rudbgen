@@ -83,7 +83,13 @@ unsaved edits.
 - **Test** opens the connection, reports what came back, and closes it again.
 - **SSH tunnel** takes a bastion host, an SSH agent, a password or a private
   key, and binds only on loopback. It does not ask for a PTY, so a `nologin`
-  jump host works.
+  jump host works. **Jump hosts** under it lists SSH hosts to pass through
+  before the bastion, in order, as OpenSSH's `ProxyJump` does: **Add jump
+  host** adds a row of host, port, user and authentication — the same three
+  methods as the bastion, each with its own key file and secret, kept in the
+  keychain like the others — and **Remove** takes one out. rudbgen logs in to
+  each in turn, and the last one opens the connection to the bastion; each host
+  is named as the host before it sees it.
 - **Save** and **Connect** (which saves, then opens the connection) are the only
   things that write. Every field is a draft until then — cancel and nothing
   changed, including the keychain. With edits on the form, **Cancel**,
@@ -102,8 +108,8 @@ the way, asking about any with unsaved edits — *Cancel* keeps the connection.
 A connection that fails says so on the status bar and in a banner on the welcome
 screen — never in a box you have to dismiss before you can read the URL that was
 wrong. The banner says what the failure suggests (the password, the driver JAR,
-the address), offers **Trust this key** with the fingerprint when a bastion's
-host key is new, and has **Edit connection…** and **Retry**. A database that
+the address), offers **Trust this key** with the fingerprint when the host key
+of the bastion — or of a jump host before it — is new, and has **Edit connection…** and **Retry**. A database that
 refuses the password asks for it again, with **Remember password** to keep it
 once it works.
 

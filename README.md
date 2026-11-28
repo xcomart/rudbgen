@@ -39,7 +39,7 @@ file per pair.
 - **Cancellable runs** — templates checked before writing, overwrite prompts, atomic writes and a summary.
 - **Any JDBC driver** — downloaded from Maven Central or picked from disk, each in its own class loader.
 - **Custom metadata queries** — jdbgen's four queries, with a Test button that names a missing label.
-- **SSH tunnels** — agent, password or key auth through a bastion, `nologin` jump hosts included.
+- **SSH tunnels** — agent, password or key auth through a bastion and any jump hosts before it, `nologin` jump hosts included.
 - **Template editor** — highlighting, live preview against a table, unknown-field marks and completion.
 - **Portable template sets** — a set and its templates exported to one file and imported elsewhere.
 - **Abbreviation rules** — table and word rules in an editor, matched whatever the case.

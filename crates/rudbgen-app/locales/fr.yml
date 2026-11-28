@@ -106,6 +106,12 @@ connect:
   tunnel_passphrase: Phrase secrète de la clé
   tunnel_remote: Base de données
   tunnel_hint: La base de données est nommée telle que l’hôte de rebond la voit. rudbgen ouvre un port local libre et y branche le pilote.
+  jumps: "Hôtes intermédiaires"
+  jumps_hint: "Hôtes traversés dans l’ordre avant l’hôte de rebond. rudbgen se connecte à chacun tour à tour, et le dernier ouvre la connexion vers l’hôte de rebond. Laissez vide pour joindre l’hôte de rebond directement."
+  jump_host: "Hôte intermédiaire %{number}"
+  jump_password: "Mot de passe"
+  jump_remove: "Retirer"
+  jump_add: "Ajouter un hôte intermédiaire"
 
   test: Tester
   testing: Connexion en cours…

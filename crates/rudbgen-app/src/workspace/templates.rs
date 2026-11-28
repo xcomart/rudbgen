@@ -917,11 +917,10 @@ impl Workspace {
                         cx,
                     );
                 }
-                let port = profile.tunnel.as_ref().map_or(22, |tunnel| tunnel.port);
                 ConnectionState::Failed {
                     message: error.message().into(),
                     hint: connection_dialog::error_hint(&error),
-                    host_key: connection_dialog::HostKey::of(&error, port).map(Box::new),
+                    host_key: connection_dialog::HostKey::of(&error).map(Box::new),
                     profile,
                 }
             }

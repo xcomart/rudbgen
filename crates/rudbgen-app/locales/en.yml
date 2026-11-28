@@ -158,6 +158,13 @@ connect:
   tunnel_passphrase: Key passphrase
   tunnel_remote: Database
   tunnel_hint: The database is named as the bastion sees it. rudbgen binds a free local port and connects the driver to that.
+  # Jump hosts before the bastion, the way OpenSSH's ProxyJump reaches it.
+  jumps: "Jump hosts"
+  jumps_hint: "Hosts reached before the bastion, in order. rudbgen logs in to each in turn, and the last one opens the connection to the bastion. Leave this empty to connect to the bastion directly."
+  jump_host: "Jump host %{number}"
+  jump_password: "Password"
+  jump_remove: "Remove"
+  jump_add: "Add jump host"
 
   # The buttons along the bottom, and what they report.
   test: Test

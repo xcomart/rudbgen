@@ -20,10 +20,10 @@
 //!
 //! # The tunnel is shared, the session is not
 //!
-//! Two profiles that reach the same database through the same bastion get one
-//! tunnel between them, reference counted here (rudbman's architecture document §9.3 — `rudbkit-ssh` says in as
-//! many words that the counting belongs to the application). The last lease
-//! dropped is what closes it.
+//! Two profiles that reach the same database through the same bastion — and
+//! the same jump hosts before it, logged in to the same way — get one tunnel
+//! between them (rudbman's architecture document §9.3). `rudbkit-ssh`'s
+//! [`TunnelLease`] does the counting; the last lease dropped is what closes it.
 //!
 //! A tunnel that breaks is **never** repaired silently. Every lease carries a
 //! [`TunnelLease::watch`] channel that fires once with the reason, and the tab
@@ -34,18 +34,16 @@
 //!
 //! The password is read from the keychain in [`Credentials::read`], immediately
 //! before it is handed to [`ConnectionSpec`], and is stored nowhere else. Every
-//! type that touches one — [`ConnectionSpec`], [`TunnelSpec`], [`SshAuth`] —
-//! masks it in `Debug`, and nothing in this module renders one by hand.
+//! type that touches one — [`ConnectionSpec`], `rudbkit-ssh`'s `TunnelSecrets`
+//! and `SshAuth` — masks it in `Debug`, and nothing in this module renders one
+//! by hand.
 
+use std::collections::HashMap;
 use std::fmt;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Duration;
 
-use futures::StreamExt;
-use futures::channel::oneshot;
-use futures::executor::block_on;
 use parking_lot::Mutex;
 use rudbgen_core::{
     AppSettings, ConnectionProfile, DriverDef, KnownHosts, SecretSlot, SecretStore,
@@ -56,27 +54,31 @@ use rudbgen_jdbc::{
 };
 use rudbkit_core::TunnelConfig;
 use rudbkit_core::url::redirect_url;
-use rudbkit_ssh::{HostKeyVerifier, LeasePool, PublicKey, SshTunnel, TunnelEvent, TunnelSpec};
+pub use rudbkit_ssh::TunnelLease;
+use rudbkit_ssh::{HostKeyVerifier, LeaseError, PublicKey, TunnelSecrets};
+use uuid::Uuid;
 
 /// A profile's secrets, read from the keychain and held no longer than the
 /// connection attempt they belong to.
 ///
 /// Deliberately not `Clone` and deliberately without a `Debug`: the only way to
-/// get at these is to move them into a [`ConnectionSpec`] or a [`TunnelSpec`],
-/// both of which mask what they hold.
+/// get at these is to move them into a [`ConnectionSpec`] or a tunnel, both of
+/// which mask what they hold.
 pub struct Credentials {
     /// The database password.
     pub password: Option<String>,
-    /// The tunnel's password or key passphrase.
-    pub tunnel: Option<String>,
+    /// The tunnel's: the bastion's password or key passphrase, and each jump
+    /// host's.
+    pub tunnel: TunnelSecrets,
 }
 
 impl Credentials {
-    /// Reads both slots for `profile`.
+    /// Reads every slot `profile` uses.
     ///
     /// A keychain that is not there is not an error: [`SecretStore::get`]
     /// answers `None`, the driver is handed an empty password, and the database
-    /// gets to be the one that says no.
+    /// gets to be the one that says no. A jump host that logs in with the agent
+    /// is not asked about, so its slot costs no keychain prompt.
     pub fn read(profile: &ConnectionProfile) -> Self {
         let read = |slot: SecretSlot| {
             SecretStore::get(profile.id, slot).unwrap_or_else(|error| {
@@ -84,15 +86,36 @@ impl Credentials {
                 None
             })
         };
+        let tunnel = match &profile.tunnel {
+            None => TunnelSecrets::default(),
+            Some(tunnel) => TunnelSecrets {
+                bastion: read(SecretSlot::Tunnel),
+                jumps: tunnel
+                    .jumps
+                    .iter()
+                    .filter(|jump| jump.auth.needs_secret())
+                    .filter_map(|jump| Some((jump.id, read(SecretSlot::Jump(jump.id))?)))
+                    .collect(),
+            },
+        };
         Credentials {
             password: read(SecretSlot::Connection),
-            tunnel: profile.tunnel.as_ref().and(read(SecretSlot::Tunnel)),
+            tunnel,
         }
     }
 
     /// Secrets typed into a form that has not been saved, for the test button.
     pub fn typed(password: Option<String>, tunnel: Option<String>) -> Self {
-        Credentials { password, tunnel }
+        Credentials {
+            password,
+            tunnel: TunnelSecrets::bastion(tunnel),
+        }
+    }
+
+    /// The same, with the jump hosts' secrets as typed, by hop id.
+    pub fn with_jumps(mut self, jumps: HashMap<Uuid, String>) -> Self {
+        self.tunnel.jumps = jumps;
+        self
     }
 }
 
@@ -113,8 +136,11 @@ pub enum ConnectError {
     /// The bastion presented a host key that is not the one on record — another
     /// fingerprint, or a key of another algorithm than the one it is known by.
     HostKeyMismatch {
-        /// The bastion, as the profile names it.
+        /// The host — the bastion or a jump host before it — as the profile
+        /// names it.
         host: String,
+        /// Its SSH port.
+        port: u16,
         /// The fingerprint that arrived.
         presented: String,
         /// The algorithm of the key that arrived.
@@ -126,8 +152,11 @@ pub enum ConnectError {
     },
     /// The bastion presented a host key nothing has ever trusted.
     HostKeyUnknown {
-        /// The bastion, as the profile names it.
+        /// The host — the bastion or a jump host before it — as the profile
+        /// names it.
         host: String,
+        /// Its SSH port, which is what the key is trusted for.
+        port: u16,
         /// The fingerprint that arrived.
         fingerprint: String,
         /// The key's algorithm.
@@ -189,19 +218,25 @@ impl ConnectError {
             ConnectError::Tunnel(message) => message.clone(),
             ConnectError::HostKeyMismatch {
                 host,
+                port,
                 presented,
                 algorithm,
                 stored,
                 stored_algorithm,
             } => format!(
-                "the host key of {host} has changed: {algorithm} {presented} was presented, \
-                 {stored_algorithm} {stored} is on record"
+                "the host key of {} has changed: {algorithm} {presented} was presented, \
+                 {stored_algorithm} {stored} is on record",
+                host_label(host, *port)
             ),
             ConnectError::HostKeyUnknown {
                 host,
+                port,
                 fingerprint,
                 algorithm,
-            } => format!("{host} presented an unknown {algorithm} host key: {fingerprint}"),
+            } => format!(
+                "{} presented an unknown {algorithm} host key: {fingerprint}",
+                host_label(host, *port)
+            ),
             ConnectError::Database(error) => {
                 let mut message = error.to_string();
                 // Drivers routinely bury the real reason in `getNextException`,
@@ -214,6 +249,16 @@ impl ConnectError {
             }
             ConnectError::Bridge(message) => message.clone(),
         }
+    }
+}
+
+/// `host`, with the port after it when it is not SSH's own: a jump host and
+/// the bastion behind it are often one name on two ports.
+fn host_label(host: &str, port: u16) -> String {
+    if port == 22 {
+        host.to_owned()
+    } else {
+        format!("{host}:{port}")
     }
 }
 
@@ -458,6 +503,22 @@ pub fn build_spec(
     // bridge's own comment enrichment is an internal detail of `DESCRIBE` and
     // answers a differently shaped result, so sending a jdbgen statement into
     // it would read the comment out of a column that is not there.
+    //
+    // What the bridge's enrichment does read is the dialect profile the
+    // driver names: its comment queries and its namespace rule, over the
+    // built-in it stands on. A driver on generic SQL, or on a profile that did
+    // not load, lets the bridge find one by the server's product name instead.
+    let profiles = rudbgen_core::dialects::current();
+    match profiles.session_profile(&driver.dialect) {
+        Some(profile) => spec.profile = Some(profile),
+        None => {
+            if rudbkit_core::dialects::built_in(&driver.dialect)
+                .is_none_or(|dialect| dialect == rudbkit_core::builtins::GENERIC_DIALECT)
+            {
+                spec.detect_profiles = profiles.detect_profiles();
+            }
+        }
+    }
     spec
 }
 
@@ -601,204 +662,17 @@ pub(crate) fn start_jvm(settings: &AppSettings) -> Result<&'static Jvm, ConnectE
     Jvm::start(&config).map_err(ConnectError::from)
 }
 
-/// Identity of a tunnel, for the purpose of sharing one.
-///
-/// The bastion and the target, exactly as rudbman's §9.3 puts it. The authentication
-/// method is deliberately *not* part of it: two profiles reaching one database
-/// through one bastion are the same tunnel even when one of them authenticates
-/// with a key and the other with the agent — whichever got there first is the
-/// one that is up. The requested local port is, though: a profile that pins a
-/// port is asking for that port and must not be handed somebody else's.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-struct TunnelKey {
-    host: String,
-    port: u16,
-    username: String,
-    remote_host: String,
-    remote_port: u16,
-    local_port: u16,
-}
-
-impl TunnelKey {
-    /// The key of one profile's tunnel block.
-    fn of(config: &TunnelConfig) -> Self {
-        TunnelKey {
-            host: config.host.clone(),
-            port: config.port,
-            username: config.username.clone(),
-            remote_host: config.remote_host.clone(),
-            remote_port: config.remote_port,
-            local_port: config.local_port,
-        }
-    }
-}
-
-/// One shared tunnel and everything hanging off it.
-struct Shared {
-    /// The transport. Closed by the last lease to be dropped.
-    tunnel: SshTunnel,
-    /// The port the OS actually bound, which is what goes into the URL.
-    local_port: u16,
-    /// Set once the tunnel has ended, so a lease taken in the same instant is
-    /// not handed a corpse.
-    dead: Arc<AtomicBool>,
-    /// One sender per lease, fired with the reason when the tunnel ends.
-    watchers: Arc<Mutex<Vec<oneshot::Sender<String>>>>,
-}
-
-/// The tunnels currently up, keyed by bastion and target.
-///
-/// A process-wide map rather than something the workspace owns, because it has
-/// to be reachable from the background threads that do the connecting, and
-/// those hold no gpui context.
-static TUNNELS: LeasePool<TunnelKey, Mutex<Shared>> = LeasePool::new();
-
-/// One session's claim on a shared tunnel.
-///
-/// Dropping it releases the claim, and the last one out closes the tunnel.
-pub struct TunnelLease {
-    key: TunnelKey,
-    shared: Arc<Mutex<Shared>>,
-    local_port: u16,
-}
-
-impl fmt::Debug for TunnelLease {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("TunnelLease")
-            .field(
-                "bastion",
-                &format_args!("{}:{}", self.key.host, self.key.port),
-            )
-            .field(
-                "target",
-                &format_args!("{}:{}", self.key.remote_host, self.key.remote_port),
-            )
-            .field("local_port", &self.local_port)
-            .finish()
-    }
-}
-
-impl TunnelLease {
-    /// The local port the tunnel is listening on.
-    pub fn local_port(&self) -> u16 {
-        self.local_port
-    }
-
-    /// A channel that fires once, with the reason, when the tunnel ends.
-    ///
-    /// The session above it is then dead and stays dead: rudbgen does not
-    /// reconnect silently, because a transaction may have been open and the
-    /// user has to be the one who decides what happens next.
-    ///
-    /// A tunnel that is *already* down fires immediately, so a caller cannot
-    /// miss the news by having asked a moment too late.
-    pub fn watch(&self) -> oneshot::Receiver<String> {
-        let (sender, receiver) = oneshot::channel();
-        let shared = self.shared.lock();
-        let mut watchers = shared.watchers.lock();
-        if shared.dead.load(Ordering::Acquire) {
-            let _ = sender.send("the tunnel is down".to_string());
-        } else {
-            watchers.push(sender);
-        }
-        receiver
-    }
-}
-
-impl Drop for Shared {
-    fn drop(&mut self) {
-        self.tunnel.close();
-    }
-}
-
 /// Takes a lease on the tunnel `config` describes, opening one if none is up.
-fn open_tunnel(config: &TunnelConfig, secret: Option<String>) -> Result<TunnelLease, ConnectError> {
-    let key = TunnelKey::of(config);
-
-    let shared = TUNNELS.acquire(
-        key.clone(),
-        |shared| !shared.lock().dead.load(Ordering::Acquire),
-        || create_tunnel(config, secret),
-    )?;
-    let local_port = shared.lock().local_port;
-    Ok(TunnelLease {
-        key,
-        shared,
-        local_port,
+///
+/// The sharing — keyed by the bastion, the jump hosts before it, the target
+/// and the secrets each logs in with — is `rudbkit-ssh`'s. What is rudbgen's is
+/// the host key policy, and saying what a failure means.
+fn open_tunnel(config: &TunnelConfig, secrets: TunnelSecrets) -> Result<TunnelLease, ConnectError> {
+    let verifier = Arc::new(StoredHostKeys::default());
+    TunnelLease::acquire(config, secrets, verifier.clone()).map_err(|error| match error {
+        LeaseError::Failed(kind, message) => verifier.explain(kind, message),
+        LeaseError::Ended(reason) => ConnectError::Tunnel(reason),
     })
-}
-
-fn create_tunnel(
-    config: &TunnelConfig,
-    secret: Option<String>,
-) -> Result<Mutex<Shared>, ConnectError> {
-    let spec = TunnelSpec::from_config(config, secret);
-    let verifier = Arc::new(StoredHostKeys::new(config.host.clone(), config.port));
-    let (tunnel, mut events) = SshTunnel::open(spec, verifier.clone());
-
-    // `open` returns before the transport has done anything; the port is only
-    // real once `Ready` says so. Blocking here is what makes `connect` a
-    // sequence rather than a callback maze — and this whole call is already on
-    // a background thread.
-    let local_port = loop {
-        match block_on(events.next()) {
-            Some(TunnelEvent::Ready { local_port }) => break local_port,
-            Some(TunnelEvent::Error(kind, message)) => {
-                tunnel.close();
-                return Err(verifier.explain(kind, message));
-            }
-            Some(TunnelEvent::Disconnected { reason }) => {
-                tunnel.close();
-                return Err(ConnectError::Tunnel(reason));
-            }
-            Some(_) => continue,
-            None => {
-                tunnel.close();
-                return Err(ConnectError::Tunnel(
-                    "the tunnel ended without ever reporting a bound port".to_string(),
-                ));
-            }
-        }
-    };
-
-    let dead = Arc::new(AtomicBool::new(false));
-    let watchers = Arc::new(Mutex::new(Vec::new()));
-    let shared = Mutex::new(Shared {
-        tunnel,
-        local_port,
-        dead: Arc::clone(&dead),
-        watchers: Arc::clone(&watchers),
-    });
-
-    // The rest of the event stream is drained on a thread of its own: a tunnel
-    // that dies has to reach the sessions above it, and nothing else is
-    // listening once `connect` has returned.
-    std::thread::Builder::new()
-        .name("rudbgen-tunnel-watch".to_string())
-        .spawn(move || {
-            let reason = block_on(async move {
-                while let Some(event) = events.next().await {
-                    match event {
-                        TunnelEvent::Error(kind, message) => return format!("{kind}: {message}"),
-                        TunnelEvent::Disconnected { reason } => return reason,
-                        // A single forwarded socket dying is not the tunnel
-                        // dying; the transport is still healthy.
-                        other => log::debug!("tunnel event: {other:?}"),
-                    }
-                }
-                "the tunnel ended".to_string()
-            });
-            let mut watching = watchers.lock();
-            dead.store(true, Ordering::Release);
-            let watchers = std::mem::take(&mut *watching);
-            drop(watching);
-            for watcher in watchers {
-                let _ = watcher.send(reason.clone());
-            }
-        })
-        .map_err(|error| ConnectError::Tunnel(error.to_string()))?;
-
-    Ok(shared)
 }
 
 /// How many tunnels are currently up.
@@ -807,62 +681,70 @@ fn create_tunnel(
 /// registry as they found it, and that is not observable any other way.
 #[cfg(test)]
 pub fn open_tunnel_count() -> usize {
-    TUNNELS.live_count()
+    rudbkit_ssh::live_tunnels()
+}
+
+/// A host key one host of the tunnel presented.
+#[derive(Clone)]
+struct Presented {
+    host: String,
+    port: u16,
+    algorithm: String,
+    fingerprint: String,
 }
 
 /// Host key policy: `known_hosts` decides, and an unknown key is refused.
 ///
-/// Refusing rather than asking is the conservative half of rudbman's §9.3's "show the
-/// fingerprint and ask": the verifier runs inside the key exchange on the
-/// transport thread and must not block, so it cannot put a dialog up and wait.
-/// What it does instead is record what it saw, so the connection error can name
-/// the fingerprint and the user can accept it from a dialog that is allowed to
-/// take its time.
+/// Refusing rather than asking is the conservative half of rudbman's §9.3's
+/// "show the fingerprint and ask": the verifier runs inside the key exchange
+/// on the transport thread and must not block, so it cannot put a dialog up
+/// and wait. What it does instead is record what it saw, so the connection
+/// error can name the fingerprint and the user can accept it from a dialog
+/// that is allowed to take its time.
+///
+/// One verifier serves the whole chain: every jump host and then the bastion is
+/// asked about under its own host and port, and the chain stops at the first
+/// key refused — so the last key recorded is the one the error is about.
+#[derive(Default)]
 struct StoredHostKeys {
-    host: String,
-    port: u16,
-    /// What the bastion presented, recorded for the error message.
-    seen: Mutex<Option<(String, String, bool)>>,
+    /// The last key presented, recorded for the error message.
+    seen: Mutex<Option<Presented>>,
 }
 
 impl StoredHostKeys {
-    /// A verifier for one bastion.
-    fn new(host: String, port: u16) -> Self {
-        StoredHostKeys {
-            host,
-            port,
-            seen: Mutex::new(None),
-        }
-    }
-
     /// Turns a tunnel failure into the error the dialog shows.
     ///
     /// A host key rejection is re-read from what the verifier recorded, so the
-    /// user is told which fingerprint arrived and whether it merely was not
-    /// known or actively contradicts one that is.
+    /// user is told which host, which fingerprint arrived, and whether it
+    /// merely was not known or actively contradicts one that is.
     fn explain(&self, kind: rudbkit_ssh::SshErrorKind, message: String) -> ConnectError {
         if kind != rudbkit_ssh::SshErrorKind::HostKeyRejected {
             return ConnectError::Tunnel(format!("{kind}: {message}"));
         }
-        let seen = self.seen.lock().clone();
-        let Some((algorithm, fingerprint, _)) = seen else {
+        let Some(Presented {
+            host,
+            port,
+            algorithm,
+            fingerprint,
+        }) = self.seen.lock().clone()
+        else {
             return ConnectError::Tunnel(format!("{kind}: {message}"));
         };
-        match KnownHosts::load()
-            .map(|hosts| hosts.status(&self.host, self.port, &algorithm, &fingerprint))
-        {
+        match KnownHosts::load().map(|hosts| hosts.status(&host, port, &algorithm, &fingerprint)) {
             Ok(rudbgen_core::HostKeyStatus::Mismatch {
                 stored_algorithm,
                 stored_fingerprint,
             }) => ConnectError::HostKeyMismatch {
-                host: self.host.clone(),
+                host,
+                port,
                 presented: fingerprint,
                 algorithm,
                 stored: stored_fingerprint,
                 stored_algorithm,
             },
             _ => ConnectError::HostKeyUnknown {
-                host: self.host.clone(),
+                host,
+                port,
                 fingerprint,
                 algorithm,
             },
@@ -879,7 +761,12 @@ impl HostKeyVerifier for StoredHostKeys {
             KnownHosts::load().map(|hosts| hosts.status(host, port, &algorithm, &fingerprint)),
             Ok(rudbgen_core::HostKeyStatus::Trusted)
         );
-        *self.seen.lock() = Some((algorithm, fingerprint, trusted));
+        *self.seen.lock() = Some(Presented {
+            host: host.to_owned(),
+            port,
+            algorithm,
+            fingerprint,
+        });
         trusted
     }
 }
@@ -1139,39 +1026,6 @@ mod tests {
         assert!(matches!(error, ConnectError::NoDriverJar(_)), "{error:?}");
         assert!(error.is_driver());
         assert_eq!(open_tunnel_count(), 0, "nothing may have been opened");
-    }
-
-    #[test]
-    fn two_profiles_through_one_bastion_share_a_key() {
-        let base = TunnelConfig {
-            host: "bastion".into(),
-            port: 22,
-            username: "ops".into(),
-            remote_host: "db.internal".into(),
-            remote_port: 5432,
-            ..TunnelConfig::default()
-        };
-        // Same bastion, same target, different auth: one tunnel.
-        let with_key = TunnelConfig {
-            auth: rudbkit_core::TunnelAuth::Key {
-                path: "/home/me/.ssh/id".into(),
-            },
-            ..base.clone()
-        };
-        assert_eq!(TunnelKey::of(&base), TunnelKey::of(&with_key));
-
-        // A different target is a different tunnel, and so is a pinned local
-        // port: a profile that asks for one is asking for that one.
-        let other_target = TunnelConfig {
-            remote_port: 5433,
-            ..base.clone()
-        };
-        assert_ne!(TunnelKey::of(&base), TunnelKey::of(&other_target));
-        let pinned = TunnelConfig {
-            local_port: 15432,
-            ..base.clone()
-        };
-        assert_ne!(TunnelKey::of(&base), TunnelKey::of(&pinned));
     }
 
     #[test]

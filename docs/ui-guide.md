@@ -12,6 +12,7 @@ every surface the [architecture document](architecture.md) §4 describes.
 - [The welcome screen](#the-welcome-screen)
 - [Connecting](#connecting)
 - [The driver editor](#the-driver-editor)
+  - [Dialect profiles](#dialect-profiles)
 - [The window](#the-window)
 - [The explorer](#the-explorer)
 - [The inspector](#the-inspector)
@@ -82,7 +83,13 @@ unsaved edits.
 - **Test** opens the connection, reports what came back, and closes it again.
 - **SSH tunnel** takes a bastion host, an SSH agent, a password or a private
   key, and binds only on loopback. It does not ask for a PTY, so a `nologin`
-  jump host works.
+  jump host works. **Jump hosts** under it lists SSH hosts to pass through
+  before the bastion, in order, as OpenSSH's `ProxyJump` does: **Add jump
+  host** adds a row of host, port, user and authentication — the same three
+  methods as the bastion, each with its own key file and secret, kept in the
+  keychain like the others — and **Remove** takes one out. rudbgen logs in to
+  each in turn, and the last one opens the connection to the bastion; each host
+  is named as the host before it sees it.
 - **Save** and **Connect** (which saves, then opens the connection) are the only
   things that write. Every field is a draft until then — cancel and nothing
   changed, including the keychain. With edits on the form, **Cancel**,
@@ -101,8 +108,8 @@ the way, asking about any with unsaved edits — *Cancel* keeps the connection.
 A connection that fails says so on the status bar and in a banner on the welcome
 screen — never in a box you have to dismiss before you can read the URL that was
 wrong. The banner says what the failure suggests (the password, the driver JAR,
-the address), offers **Trust this key** with the fingerprint when a bastion's
-host key is new, and has **Edit connection…** and **Retry**. A database that
+the address), offers **Trust this key** with the fingerprint when the host key
+of the bastion — or of a jump host before it — is new, and has **Edit connection…** and **Retry**. A database that
 refuses the password asks for it again, with **Remember password** to keep it
 once it works.
 
@@ -131,6 +138,40 @@ handed to every connection that uses it.
   reference; the short version is that Test runs the statement on a session
   using this driver and tells you which required label is missing, rather than
   letting you find out in the middle of a generation run.
+- **Each driver wears its product's logo**, in the editor's list and in the
+  connection dialog's driver picker.
+
+### Dialect profiles
+
+A dialect profile describes a database product on top of one the application
+knows: a YAML file, `<id>.yml`, in the `dialects` folder of the
+[configuration directory](installation.md#where-rudbgen-keeps-your-data). It is
+the same file rudbman reads — rudbman uses all of it; rudbgen takes two parts:
+
+- **The driver definition it brings.** rudbgen ships profiles for **TiDB**,
+  **CockroachDB** and **Firebird**, and their drivers join the list the first
+  time rudbgen starts with them. One you delete is not offered again.
+- **How it reads comments.** A connection whose driver's **Dialect** names a
+  profile reads table and column comments the profile's way, over the product
+  it stands on; a driver on generic SQL whose server a profile recognizes by
+  its product name uses that profile. A driver's own custom comment queries
+  still come first.
+
+When **Dialect** names a profile, a line under it says what the profile stands
+on and where it was read from, or why it did not load — its drivers then read
+comments as though it were not there. It also says when a newer version of a
+shipped profile is waiting beside yours as `<file>.new` (a file you have not
+changed is simply replaced), and that a profile's Groovy script is rudbman's:
+rudbgen runs none.
+
+A profile's `driver.icon` names a logo rudbgen ships (`tidb`, `mysql`, …) or
+an image file — PNG, JPEG, WebP, GIF, BMP, ICO or SVG, by an absolute path or
+one relative to the `dialects` folder. A file that cannot be read as an image
+gives way to the dialect's logo, and the note under **Dialect** says so.
+
+The format, and how to write a profile of your own, is rudbman's
+[profile format](https://github.com/xcomart/rudbman/blob/dev/docs/dialect-profiles.md#4-the-profile-format)
+— a file written for one application works in the other.
 
 ## The window
 

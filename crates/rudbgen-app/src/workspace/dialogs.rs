@@ -453,7 +453,9 @@ impl Workspace {
             // tunnel's own secret from there.
             let credentials = match credentials {
                 Some(mut typed) => {
-                    if typed.tunnel.is_none() && opening.tunnel.is_some() && opening.save_secret {
+                    let no_tunnel_secret =
+                        typed.tunnel.bastion.is_none() && typed.tunnel.jumps.is_empty();
+                    if no_tunnel_secret && opening.tunnel.is_some() && opening.save_secret {
                         typed.tunnel = Credentials::read(&opening).tunnel;
                     }
                     typed

@@ -49,11 +49,11 @@ use rudbgen_core::{
     ConnectionProfile, ConnectionStore, DriverDef, DriverStore, KeepAlive, SecretSlot, SecretStore,
 };
 use rudbkit_core::url::{CATALOG_PLACEHOLDERS, placeholders_of, substitute};
-use rudbkit_core::{TunnelAuth, TunnelConfig};
+use rudbkit_core::{JumpHost, TunnelAuth, TunnelConfig};
 use rugpui::{
     Button, ButtonVariant, Checkbox, Collapsible, DraggedThumb, Scrollbar, ScrollbarAxis,
-    ScrollbarState, Segmented, Select, TextInput, Theme, form_row, hide_later, hide_now, modal,
-    scroll_to, scrolled, theme,
+    ScrollbarState, Segmented, Select, SelectOption, TextInput, Theme, form_row, hide_later,
+    hide_now, modal, scroll_to, scrolled, theme,
 };
 use uuid::Uuid;
 
@@ -144,6 +144,11 @@ const COLORS: [&str; 6] = [
     "#e06c75", "#e5c07b", "#98c379", "#56b6c2", "#61afef", "#c678dd",
 ];
 
+/// The most jump hosts the tunnel section takes. A chain longer than this is
+/// a network nobody should have to reach a database through, and the bound
+/// keeps the rows inside their range of tab stops.
+const MAX_JUMPS: usize = 8;
+
 /// Tab order of the form.
 mod tab {
     /// First index of the profile list; one per profile from there.
@@ -203,20 +208,27 @@ mod tab {
     pub const TUNNEL_REMOTE_HOST: isize = 208;
     /// Target port.
     pub const TUNNEL_REMOTE_PORT: isize = 209;
+    /// First index of the jump host rows, [`JUMP_STRIDE`] per row.
+    pub const JUMPS: isize = 300;
+    /// Indices one jump host row takes: host, port, user, remove, method,
+    /// key file, secret.
+    pub const JUMP_STRIDE: isize = 8;
+    /// "Add jump host", after the most rows the section allows.
+    pub const JUMP_ADD: isize = JUMPS + JUMP_STRIDE * super::MAX_JUMPS as isize;
     /// New profile.
-    pub const NEW: isize = 220;
+    pub const NEW: isize = 420;
     /// Duplicate profile.
-    pub const DUPLICATE: isize = 221;
+    pub const DUPLICATE: isize = 421;
     /// Delete profile.
-    pub const DELETE: isize = 222;
+    pub const DELETE: isize = 422;
     /// Test connection.
-    pub const TEST: isize = 230;
+    pub const TEST: isize = 430;
     /// Cancel.
-    pub const CANCEL: isize = 240;
+    pub const CANCEL: isize = 440;
     /// Save.
-    pub const SAVE: isize = 241;
+    pub const SAVE: isize = 441;
     /// Connect.
-    pub const CONNECT: isize = 242;
+    pub const CONNECT: isize = 442;
 }
 
 /// What the dialog tells the shell.
@@ -255,7 +267,7 @@ enum Level {
 /// connection opened from the list fails on the same question.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct HostKey {
-    /// The bastion, as the profile names it.
+    /// The host, as the profile names it.
     pub host: String,
     /// Its SSH port.
     pub port: u16,
@@ -267,16 +279,18 @@ pub(crate) struct HostKey {
 
 impl HostKey {
     /// The key `error` asks about, when it is an unknown one — never a
-    /// changed one (see above). `port` is the profile's bastion port.
-    pub(crate) fn of(error: &ConnectError, port: u16) -> Option<Self> {
+    /// changed one (see above). The bastion's, or a jump host's before it, on
+    /// the port that host listens on.
+    pub(crate) fn of(error: &ConnectError) -> Option<Self> {
         match error {
             ConnectError::HostKeyUnknown {
                 host,
+                port,
                 fingerprint,
                 algorithm,
             } => Some(Self {
                 host: host.clone(),
-                port,
+                port: *port,
                 algorithm: algorithm.clone(),
                 fingerprint: fingerprint.clone(),
             }),
@@ -303,6 +317,50 @@ struct FormSnapshot {
     password: String,
     /// The tunnel password or passphrase field.
     tunnel_secret: String,
+    /// Each jump host's secret field, by hop id, in row order.
+    jump_secrets: Vec<(Uuid, String)>,
+}
+
+/// One jump host of the tunnel section, as the form holds it.
+struct JumpRow {
+    /// The hop's id, which names its keychain slot.
+    id: Uuid,
+    /// Its host.
+    host: Entity<TextInput>,
+    /// Its SSH port.
+    port: Entity<TextInput>,
+    /// The login user on it.
+    user: Entity<TextInput>,
+    /// Its authentication method.
+    auth: TunnelAuth,
+    /// Private key path, when the method is a key.
+    key: Entity<TextInput>,
+    /// Its password or key passphrase, masked.
+    secret: Entity<TextInput>,
+}
+
+impl JumpRow {
+    /// The hop the row describes, or `None` for a row left blank — one added
+    /// and never typed into, which is not a hop worth saving.
+    fn hop(&self, cx: &App) -> Option<JumpHost> {
+        let host = text(&self.host, cx);
+        let username = text(&self.user, cx);
+        let key = text(&self.key, cx);
+        if host.is_empty() && username.is_empty() && key.is_empty() {
+            return None;
+        }
+        Some(JumpHost {
+            id: self.id,
+            host,
+            port: parse_or(&self.port, 22, cx),
+            username,
+            auth: match self.auth {
+                TunnelAuth::Key { .. } => TunnelAuth::Key { path: key.into() },
+                TunnelAuth::Password => TunnelAuth::Password,
+                TunnelAuth::Agent => TunnelAuth::Agent,
+            },
+        })
+    }
 }
 
 /// What [`ConnectionDialog::connect`] hands the shell along with the profile.
@@ -360,6 +418,8 @@ pub struct ConnectionDialog {
     tunnel_enabled: bool,
     /// The tunnel's authentication method.
     tunnel_auth: TunnelAuth,
+    /// The jump hosts before the bastion, in the order they are reached.
+    jumps: Vec<JumpRow>,
     /// Whether the profile has a keep-alive probe.
     keep_alive_enabled: bool,
     /// The color tag, or `None`.
@@ -507,6 +567,7 @@ impl ConnectionDialog {
             tunnel_open: false,
             tunnel_enabled: false,
             tunnel_auth: TunnelAuth::Agent,
+            jumps: Vec::new(),
             keep_alive_enabled: false,
             color: None,
             url_overridden: false,
@@ -631,6 +692,11 @@ impl ConnectionDialog {
             profile: self.collect(cx),
             password: text(&self.password_input, cx),
             tunnel_secret: text(&self.tunnel_secret_input, cx),
+            jump_secrets: self
+                .jumps
+                .iter()
+                .map(|row| (row.id, text(&row.secret, cx)))
+                .collect(),
         }
     }
 
@@ -776,6 +842,24 @@ impl ConnectionDialog {
             String::new()
         };
         set_text(&self.tunnel_secret_input, tunnel_secret, cx);
+        let kept = self.store.get(profile.id).is_some() && profile.save_secret;
+        let jumps = tunnel
+            .jumps
+            .iter()
+            .map(|hop| {
+                // Read only for a hop that uses one, as the reader does, so an
+                // agent hop costs no keychain prompt.
+                let secret = if kept && hop.auth.needs_secret() {
+                    SecretStore::get(profile.id, SecretSlot::Jump(hop.id))
+                        .unwrap_or_default()
+                        .unwrap_or_default()
+                } else {
+                    String::new()
+                };
+                (hop.clone(), secret)
+            })
+            .collect();
+        self.set_jump_rows(jumps, cx);
         set_text(&self.tunnel_remote_host_input, tunnel.remote_host, cx);
         set_text(
             &self.tunnel_remote_port_input,
@@ -815,6 +899,103 @@ impl ConnectionDialog {
     }
 
     /// One key/value pair of driver properties.
+    /// Replaces the jump host rows with `hops`, each with its secret.
+    ///
+    /// Also how a row is removed: the rows after it are built again, so that
+    /// each one's tab stops follow its new place.
+    fn set_jump_rows(&mut self, hops: Vec<(JumpHost, String)>, cx: &mut Context<Self>) {
+        self.jumps.clear();
+        for (index, (hop, secret)) in hops.into_iter().enumerate() {
+            let row = self.new_jump_row(index, hop.id, cx);
+            set_text(&row.host, hop.host, cx);
+            set_text(&row.port, hop.port.to_string(), cx);
+            set_text(&row.user, hop.username, cx);
+            if let TunnelAuth::Key { path } = &hop.auth {
+                set_text(&row.key, path.display().to_string(), cx);
+            }
+            set_text(&row.secret, secret, cx);
+            self.jumps.push(JumpRow {
+                auth: hop.auth,
+                ..row
+            });
+        }
+    }
+
+    /// An empty jump host row at `index`, for the hop `id`.
+    fn new_jump_row(&self, index: usize, id: Uuid, cx: &mut Context<Self>) -> JumpRow {
+        let base = tab::JUMPS + index as isize * tab::JUMP_STRIDE;
+        let field = |cx: &mut Context<Self>, placeholder: &'static str, offset: isize| {
+            let weak = cx.weak_entity();
+            cx.new(move |cx| {
+                TextInput::new(cx)
+                    .placeholder(placeholder)
+                    .tab_index(base + offset)
+                    .on_submit(submit(weak))
+            })
+        };
+        let weak = cx.weak_entity();
+        JumpRow {
+            id,
+            host: field(cx, "jump.example.com", 0),
+            port: field(cx, "22", 1),
+            user: field(cx, "ops", 2),
+            auth: TunnelAuth::Agent,
+            key: field(cx, "~/.ssh/id_ed25519", 5),
+            secret: cx.new(move |cx| {
+                TextInput::new(cx)
+                    .masked(true)
+                    .tab_index(base + 6)
+                    .on_submit(submit(weak))
+            }),
+        }
+    }
+
+    /// Adds an empty jump host row at the end, up to [`MAX_JUMPS`].
+    fn add_jump(&mut self, cx: &mut Context<Self>) {
+        if self.jumps.len() >= MAX_JUMPS {
+            return;
+        }
+        let row = self.new_jump_row(self.jumps.len(), Uuid::new_v4(), cx);
+        self.jumps.push(row);
+        cx.notify();
+    }
+
+    /// Removes the jump host row at `index`.
+    ///
+    /// Nothing is written: the hop's keychain slot is deleted when the profile
+    /// is saved without it, and kept when the edit is discarded.
+    fn remove_jump(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index >= self.jumps.len() {
+            return;
+        }
+        let rows: Vec<_> = self
+            .jumps
+            .iter()
+            .enumerate()
+            .filter(|(at, _)| *at != index)
+            .map(|(_, row)| {
+                let hop = row.hop(cx).unwrap_or_else(|| JumpHost {
+                    id: row.id,
+                    auth: row.auth.clone(),
+                    ..JumpHost::new()
+                });
+                (hop, text(&row.secret, cx))
+            })
+            .collect();
+        self.set_jump_rows(rows, cx);
+        cx.notify();
+    }
+
+    /// Each jump host's secret as typed, by hop id, for the rows that ask for
+    /// one.
+    fn jump_secrets(&self, cx: &App) -> HashMap<Uuid, String> {
+        self.jumps
+            .iter()
+            .filter(|row| row.auth.needs_secret())
+            .map(|row| (row.id, text(&row.secret, cx)))
+            .collect()
+    }
+
     fn new_prop_row(&self, index: usize, cx: &mut Context<Self>) -> PropRow {
         let base = tab::PROPS + (index as isize) * 2;
         let (key, value) = (cx.weak_entity(), cx.weak_entity());
@@ -962,6 +1143,7 @@ impl ConnectionDialog {
             // be open at once, and nothing downstream needs to know which port
             // it was — the bound one is substituted into the URL.
             local_port: 0,
+            jumps: self.jumps.iter().filter_map(|row| row.hop(cx)).collect(),
         });
 
         profile
@@ -976,6 +1158,31 @@ impl ConnectionDialog {
         let tunnel_secret = self
             .tunnel_enabled
             .then(|| text(&self.tunnel_secret_input, cx));
+        let jump_secrets = self.jump_secrets(cx);
+        // Every hop the profile had — on disk, in an edit left in the list, or
+        // on the form as it was filled — whose slot this save may have to
+        // delete.
+        let had_jumps: Vec<Uuid> = ConnectionStore::load()
+            .ok()
+            .and_then(|store| store.get(profile.id).map(jump_ids))
+            .into_iter()
+            .flatten()
+            .chain(
+                self.store
+                    .get(profile.id)
+                    .map(jump_ids)
+                    .into_iter()
+                    .flatten(),
+            )
+            .chain(
+                self.baseline
+                    .as_ref()
+                    .map(|baseline| jump_ids(&baseline.profile))
+                    .into_iter()
+                    .flatten(),
+            )
+            .collect();
+        let jump_writes = jump_writes(&profile, &jump_secrets, &had_jumps);
         let remember = profile.save_secret;
         // A profile that stopped remembering has its entries taken out, so
         // the keychain holds nothing the form says it does not keep; one that
@@ -1008,7 +1215,12 @@ impl ConnectionDialog {
                     // Best effort: the keychain is not to be written for this
                     // profile at all, and one that cannot be reached to have an
                     // old entry removed must not keep the profile from saving.
-                    if forget && let Err(error) = SecretStore::delete_all(profile.id) {
+                    if forget
+                        && let Err(error) = SecretStore::delete_all(
+                            profile.id,
+                            had_jumps.iter().copied().chain(jump_ids(&profile)),
+                        )
+                    {
                         log::warn!("could not remove the secrets of {}: {error:#}", profile.id);
                     }
                     return Ok(());
@@ -1016,6 +1228,9 @@ impl ConnectionDialog {
                 write_secret(profile.id, SecretSlot::Connection, &password)?;
                 if let Some(secret) = tunnel_secret {
                     write_secret(profile.id, SecretSlot::Tunnel, &secret)?;
+                }
+                for (hop, secret) in &jump_writes {
+                    write_secret(profile.id, SecretSlot::Jump(*hop), secret)?;
                 }
                 Ok(())
             },
@@ -1033,6 +1248,7 @@ impl ConnectionDialog {
             self.tunnel_enabled
                 .then(|| text(&self.tunnel_secret_input, cx)),
         )
+        .with_jumps(self.jump_secrets(cx))
     }
 
     fn saved(
@@ -1133,13 +1349,7 @@ impl ConnectionDialog {
             );
             return;
         };
-        let credentials = Credentials::typed(
-            Some(text(&self.password_input, cx)),
-            profile
-                .tunnel
-                .as_ref()
-                .map(|_| text(&self.tunnel_secret_input, cx)),
-        );
+        let credentials = self.typed_credentials(cx);
         let settings = app_settings::current(cx);
 
         self.pending_host_key = None;
@@ -1178,10 +1388,7 @@ impl ConnectionDialog {
             Err(error) => {
                 // An unknown key is the one failure the user can clear from
                 // here; a changed one deliberately gets no button.
-                self.pending_host_key = HostKey::of(
-                    &error,
-                    self.collect(cx).tunnel.map_or(22, |tunnel| tunnel.port),
-                );
+                self.pending_host_key = HostKey::of(&error);
                 let message = error.message();
                 let hint = error_hint(&error);
                 self.report(
@@ -1297,6 +1504,8 @@ impl ConnectionDialog {
         let Some(id) = self.selected else {
             return;
         };
+        // Only a saved hop can have a secret: the form writes none before Save.
+        let jumps = self.store.get(id).map(jump_ids).unwrap_or_default();
         let written = write_changes(
             || ConnectionStore::load().context(Unreadable),
             ConnectionStore::save,
@@ -1311,7 +1520,7 @@ impl ConnectionDialog {
                 return;
             }
         };
-        if let Err(error) = SecretStore::delete_all(id) {
+        if let Err(error) = SecretStore::delete_all(id, jumps) {
             log::warn!("could not remove the secrets of {id}: {error:#}");
         }
         self.edited.remove(&id);
@@ -1673,11 +1882,15 @@ impl ConnectionDialog {
     /// The driver picker and the button that opens the driver manager.
     fn render_driver(&self, chrome: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let this = cx.entity();
-        let options: Vec<SharedString> = self
+        // Each driver beside its product's logo, which picks a product out of
+        // the list faster than its name does.
+        let options: Vec<SelectOption> = self
             .drivers
             .drivers()
             .iter()
-            .map(|driver| SharedString::from(driver.name.clone()))
+            .map(|driver| {
+                SelectOption::new(driver.name.clone()).image(icons::driver_icon(driver, cx))
+            })
             .collect();
         let selected = self
             .current_driver()
@@ -1894,6 +2107,139 @@ impl ConnectionDialog {
         )
     }
 
+    /// The jump hosts before the bastion, under the tunnel's own fields.
+    ///
+    /// The same questions the bastion is asked, a row each — host, port and
+    /// user on one line with the row's "Remove", the method under them, then
+    /// its key file and secret — the way rulogman's jump hosts are asked, and
+    /// the way rudbman asks them. Below the bastion rather than above it: most
+    /// tunnels have none, and the bastion is what every one of them has.
+    fn render_jumps(&self, chrome: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let this = cx.entity();
+        let label_width = self.label_width;
+        let rows: Vec<_> = self
+            .jumps
+            .iter()
+            .enumerate()
+            .map(|(index, row)| {
+                let base = tab::JUMPS + index as isize * tab::JUMP_STRIDE;
+                let remove =
+                    Button::new(("connect-jump-remove", index), ts!("connect.jump_remove"))
+                        .variant(ButtonVariant::Ghost)
+                        .tab_index(base + 3)
+                        .on_click({
+                            let this = this.clone();
+                            move |_, _window, cx| {
+                                this.update(cx, |dialog, cx| dialog.remove_jump(index, cx));
+                            }
+                        });
+                let auth = Segmented::new(("connect-jump-auth", index))
+                    .options([
+                        ("agent", ts!("connect.tunnel_auth_agent")),
+                        ("key", ts!("connect.tunnel_auth_key")),
+                        ("password", ts!("connect.tunnel_auth_password")),
+                    ])
+                    .selected(match row.auth {
+                        TunnelAuth::Agent => 0,
+                        TunnelAuth::Key { .. } => 1,
+                        TunnelAuth::Password => 2,
+                    })
+                    .tab_index(base + 4)
+                    .on_select({
+                        let this = this.clone();
+                        move |selected, _window, cx| {
+                            this.update(cx, |dialog, cx| {
+                                if let Some(row) = dialog.jumps.get_mut(index) {
+                                    row.auth = match selected {
+                                        1 => TunnelAuth::Key {
+                                            path: Default::default(),
+                                        },
+                                        2 => TunnelAuth::Password,
+                                        _ => TunnelAuth::Agent,
+                                    };
+                                }
+                                cx.notify();
+                            });
+                        }
+                    });
+                let key_row = matches!(row.auth, TunnelAuth::Key { .. })
+                    .then(|| labeled_row(label_width, ts!("connect.tunnel_key"), row.key.clone()));
+                let secret_row = row.auth.needs_secret().then(|| {
+                    labeled_row(
+                        label_width,
+                        match row.auth {
+                            TunnelAuth::Key { .. } => ts!("connect.tunnel_passphrase"),
+                            _ => ts!("connect.jump_password"),
+                        },
+                        row.secret.clone(),
+                    )
+                });
+                div()
+                    .id(("connect-jump", index))
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .child(labeled_row(
+                        label_width,
+                        ts!("connect.jump_host", number = index + 1),
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(div().flex_1().min_w_0().child(row.host.clone()))
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .w(rugpui::scaled(72., cx))
+                                    .child(row.port.clone()),
+                            )
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .w(rugpui::scaled(112., cx))
+                                    .child(row.user.clone()),
+                            )
+                            .child(div().flex_none().child(remove)),
+                    ))
+                    .child(labeled_row(label_width, ts!("connect.tunnel_auth"), auth))
+                    .children(key_row)
+                    .children(secret_row)
+            })
+            .collect();
+
+        let add = Button::new("connect-jump-add", ts!("connect.jump_add"))
+            .variant(ButtonVariant::Secondary)
+            .disabled(self.jumps.len() >= MAX_JUMPS)
+            .tab_index(tab::JUMP_ADD)
+            .on_click(move |_, _window, cx| {
+                this.update(cx, |dialog, cx| dialog.add_jump(cx));
+            });
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .pt(px(4.))
+            .border_t_1()
+            .border_color(chrome.border)
+            .child(
+                div()
+                    .pt(px(4.))
+                    .text_size(rugpui::TextSize::Sm.size(cx))
+                    .text_color(chrome.text)
+                    .child(ts!("connect.jumps")),
+            )
+            .child(
+                div()
+                    .text_size(rugpui::TextSize::Xs.size(cx))
+                    .text_color(chrome.text_muted)
+                    .child(ts!("connect.jumps_hint")),
+            )
+            .children(rows)
+            .child(div().flex().flex_row().child(add))
+    }
+
     /// The tunnel section: a checkbox in the header, and the settings behind it.
     ///
     /// A [`Collapsible`] rather than a card with a title, so the eight questions
@@ -2032,6 +2378,7 @@ impl ConnectionDialog {
                         .text_color(chrome.text_muted)
                         .child(ts!("connect.tunnel_hint")),
                 )
+                .child(self.render_jumps(chrome, cx))
         });
 
         Collapsible::new("connect-tunnel-section", ts!("connect.section.tunnel"))
@@ -2439,6 +2786,8 @@ impl Render for ConnectionDialog {
             ts!("connect.tunnel_passphrase"),
             ts!("connect.tunnel_password"),
             ts!("connect.tunnel_remote"),
+            ts!("connect.jump_host", number = MAX_JUMPS),
+            ts!("connect.jump_password"),
         ]
         .into_iter()
         .chain(
@@ -3102,6 +3451,47 @@ fn write_secret(id: Uuid, slot: SecretSlot, secret: &str) -> anyhow::Result<()> 
 /// the form, measured in the language on screen (see
 /// [`rugpui::fit_label_width`]), so that "Authentifizierung" is not broken in
 /// the middle of a word and every row of the form lines up with every other.
+/// The ids of `profile`'s jump hosts, which name their keychain slots.
+pub(crate) fn jump_ids(profile: &ConnectionProfile) -> Vec<Uuid> {
+    profile
+        .tunnel
+        .iter()
+        .flat_map(|tunnel| tunnel.jumps.iter().map(|hop| hop.id))
+        .collect()
+}
+
+/// What a save writes into the jump host slots of a profile that remembers
+/// its secrets: every hop it keeps, with what its row typed while the hop asks
+/// for a secret, then every hop of `had` it no longer has, emptied — which is
+/// the delete.
+fn jump_writes<'a>(
+    profile: &ConnectionProfile,
+    secrets: &'a HashMap<Uuid, String>,
+    had: &[Uuid],
+) -> Vec<(Uuid, &'a str)> {
+    let hops = profile
+        .tunnel
+        .as_ref()
+        .map(|tunnel| tunnel.jumps.as_slice())
+        .unwrap_or_default();
+    let mut writes: Vec<(Uuid, &str)> = hops
+        .iter()
+        .map(|hop| {
+            let secret = match secrets.get(&hop.id) {
+                Some(secret) if hop.auth.needs_secret() => secret.as_str(),
+                _ => "",
+            };
+            (hop.id, secret)
+        })
+        .collect();
+    for gone in had {
+        if !hops.iter().any(|hop| hop.id == *gone) && !writes.iter().any(|(id, _)| id == gone) {
+            writes.push((*gone, ""));
+        }
+    }
+    writes
+}
+
 fn labeled_row(
     width: gpui::Pixels,
     label: impl Into<SharedString>,
@@ -3579,6 +3969,12 @@ mod tests {
             ts!("connect.tunnel_passphrase"),
             ts!("connect.tunnel_remote"),
             ts!("connect.tunnel_hint"),
+            ts!("connect.jumps"),
+            ts!("connect.jumps_hint"),
+            ts!("connect.jump_host", number = 1),
+            ts!("connect.jump_password"),
+            ts!("connect.jump_remove"),
+            ts!("connect.jump_add"),
             ts!("connect.new"),
             ts!("connect.new_name"),
             ts!("connect.duplicate"),
@@ -3700,6 +4096,151 @@ mod tests {
         cx.update(|window, _| window.refresh());
         cx.run_until_parked();
         (dialog, cx)
+    }
+
+    /// An unknown key is offered on the port of the host that presented it —
+    /// a jump host's, not the bastion's — and a changed one is not offered.
+    #[test]
+    fn an_unknown_jump_host_key_is_offered_on_its_own_port() {
+        let offer = HostKey::of(&ConnectError::HostKeyUnknown {
+            host: "jump.example".into(),
+            port: 2201,
+            fingerprint: "SHA256:abc".into(),
+            algorithm: "ssh-ed25519".into(),
+        })
+        .expect("an unknown key is offered");
+        assert_eq!((offer.host.as_str(), offer.port), ("jump.example", 2201));
+        assert!(
+            HostKey::of(&ConnectError::HostKeyMismatch {
+                host: "jump.example".into(),
+                port: 2201,
+                presented: "SHA256:new".into(),
+                algorithm: "ssh-ed25519".into(),
+                stored: "SHA256:old".into(),
+                stored_algorithm: "ssh-ed25519".into(),
+            })
+            .is_none()
+        );
+    }
+
+    /// Each jump host's slot holds what its row typed while the hop asks for a
+    /// secret, and is emptied — deleted — once the hop uses the agent or is
+    /// gone from the profile.
+    #[test]
+    fn each_jump_host_keeps_its_own_secret_and_a_removed_one_loses_it() {
+        let hop = |host: &str, auth| JumpHost {
+            host: host.into(),
+            username: "ops".into(),
+            auth,
+            ..JumpHost::new()
+        };
+        let edge = hop("edge", TunnelAuth::Password);
+        let inner = hop("inner", TunnelAuth::Key { path: "/k".into() });
+        let agent = hop("agent", TunnelAuth::Agent);
+        let removed = Uuid::new_v4();
+        let mut profile = ConnectionProfile::new("p", "h2", "jdbc:h2:mem:a", "sa");
+        profile.tunnel = Some(TunnelConfig {
+            host: "bastion".into(),
+            jumps: vec![edge.clone(), inner.clone(), agent.clone()],
+            ..TunnelConfig::default()
+        });
+        let secrets = HashMap::from([
+            (edge.id, "edge-pw".to_owned()),
+            (inner.id, "inner-passphrase".to_owned()),
+            (agent.id, "left over".to_owned()),
+        ]);
+        // A hop seen twice — on disk and in the edit — is emptied once.
+        let writes = jump_writes(&profile, &secrets, &[edge.id, removed, removed]);
+        assert_eq!(
+            writes,
+            vec![
+                (edge.id, "edge-pw"),
+                (inner.id, "inner-passphrase"),
+                (agent.id, ""),
+                (removed, ""),
+            ]
+        );
+        assert!(jump_writes(&ConnectionProfile::default(), &secrets, &[]).is_empty());
+    }
+
+    /// The jump host rows fill from the profile and read back into it in
+    /// order, ids and all; a row left blank is no hop; removing a row keeps
+    /// every other row's id, so its keychain slot stays its own; and no more
+    /// than [`MAX_JUMPS`] rows can be added.
+    #[gpui::test]
+    fn jump_host_rows_round_trip_and_keep_their_ids(cx: &mut gpui::TestAppContext) {
+        let (dialog, mut cx) = open_over_a_profile(cx);
+        cx.update(|_, cx| {
+            dialog.update(cx, |dialog, cx| {
+                let hop = |host: &str, port, auth| JumpHost {
+                    host: host.into(),
+                    port,
+                    username: "ops".into(),
+                    auth,
+                    ..JumpHost::new()
+                };
+                let hops = vec![
+                    hop("edge", 2201, TunnelAuth::Password),
+                    hop(
+                        "inner",
+                        22,
+                        TunnelAuth::Key {
+                            path: "~/.ssh/inner".into(),
+                        },
+                    ),
+                    hop("last", 22, TunnelAuth::Agent),
+                ];
+                let mut profile = dialog.collect(cx);
+                // Kept nowhere, so filling the form reads no keychain.
+                profile.save_secret = false;
+                profile.tunnel = Some(TunnelConfig {
+                    host: "bastion".into(),
+                    remote_host: "db".into(),
+                    remote_port: 5432,
+                    jumps: hops.clone(),
+                    ..TunnelConfig::default()
+                });
+                dialog.store.upsert(profile.clone());
+                dialog.fill_form(cx);
+                assert!(dialog.tunnel_enabled);
+                assert_eq!(dialog.jumps.len(), 3);
+                assert_eq!(text(&dialog.jumps[0].port, cx), "2201");
+                assert_eq!(dialog.collect(cx).tunnel.unwrap().jumps, hops);
+                assert!(!dialog.form_changed(cx), "nothing was edited");
+            });
+        });
+        // Drawn with the rows in it: a key row, a password row, an agent row.
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            dialog.update(cx, |dialog, cx| {
+                let hops = dialog.collect(cx).tunnel.unwrap().jumps;
+                dialog.add_jump(cx);
+                assert_eq!(dialog.jumps.len(), 4);
+                assert_eq!(dialog.collect(cx).tunnel.unwrap().jumps, hops);
+
+                // A secret typed into a row is an edit, as the password is.
+                set_text(&dialog.jumps[0].secret, "typed".to_owned(), cx);
+                assert!(dialog.form_changed(cx));
+                assert_eq!(
+                    dialog.typed_credentials(cx).tunnel.jump(hops[0].id),
+                    Some("typed")
+                );
+
+                dialog.remove_jump(1, cx);
+                let kept = dialog.collect(cx).tunnel.unwrap().jumps;
+                assert_eq!(kept, vec![hops[0].clone(), hops[2].clone()]);
+                // The rows after the removed one keep their secret too.
+                assert_eq!(text(&dialog.jumps[0].secret, cx), "typed");
+
+                for _ in 0..MAX_JUMPS + 2 {
+                    dialog.add_jump(cx);
+                }
+                assert_eq!(dialog.jumps.len(), MAX_JUMPS);
+            });
+        });
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
     }
 
     #[gpui::test]

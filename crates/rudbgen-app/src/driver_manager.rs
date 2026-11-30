@@ -63,7 +63,7 @@ use futures::channel::mpsc;
 use gpui::{
     App, Context, DragMoveEvent, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
     MouseButton, MouseUpEvent, PathPromptOptions, Render, ScrollHandle, SharedString, Task, Window,
-    div, prelude::*, px,
+    div, img, prelude::*, px,
 };
 use rudbgen_core::{ConnectionProfile, CustomQueryKind, DriverDef, DriverStore, drivers_dir};
 use rudbgen_jdbc::{BridgeErrorKind, DriverProbe, Error as JdbcError, StatementSpec};
@@ -76,6 +76,7 @@ use rugpui_editor::{EditorView, SqlHighlighter};
 use crate::app_settings;
 use crate::connection::{self, ConnectError, Connected, Credentials, SessionHandle};
 use crate::i18n::ts;
+use crate::icons;
 use crate::maven::{self, Cancel, Coordinate, DownloadError, Progress};
 
 /// Element id of the driver list's overlay scroll indicator.
@@ -86,6 +87,10 @@ const BODY_SCROLLBAR: &str = "driver-body-scrollbar";
 
 /// Width of the driver list column.
 const LIST_WIDTH: f32 = 200.;
+
+/// Edge length of the product logo beside each driver of the list: as tall as
+/// the row's two lines of text are, so it stands beside both.
+const DRIVER_MARK_SIZE: f32 = 20.;
 
 /// Height at which the two columns start scrolling.
 const BODY_MAX_HEIGHT: f32 = 460.;
@@ -468,6 +473,9 @@ pub struct DriverManager {
     port_input: Entity<TextInput>,
     /// SQL dialect id.
     dialect_input: Entity<TextInput>,
+    /// The dialect profiles of the configuration directory, as last read:
+    /// what the note under the dialect says of the profile it names.
+    profiles: Arc<rudbgen_core::dialects::Report>,
     /// Maven coordinate, `group:artifact:version`.
     maven_input: Entity<TextInput>,
     /// The four custom-query statements, in [`CustomQueryKind::ALL`] order.
@@ -508,7 +516,7 @@ impl DriverManager {
         let weak = cx.weak_entity();
         let maven_input = cx.new(move |cx| {
             TextInput::new(cx)
-                .placeholder(SharedString::from("org.postgresql:postgresql:42.7.4"))
+                .placeholder(SharedString::from("org.postgresql:postgresql:42.7.15"))
                 .tab_index(tab::MAVEN)
                 .on_submit(move |_, _window, cx| {
                     let weak = weak.clone();
@@ -534,6 +542,7 @@ impl DriverManager {
         // driver actually uses; none of them is a word, so none is translated.
         let saved = store.drivers().to_vec();
         let mut manager = Self {
+            profiles: profiles_now(),
             saved,
             discarding: false,
             label_width: px(rugpui::modal::FORM_LABEL_WIDTH),
@@ -1157,7 +1166,12 @@ impl DriverManager {
     }
 
     /// The list of driver definitions.
-    fn render_list(&self, chrome: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn render_list(
+        &self,
+        chrome: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let this = cx.entity();
         let rows: Vec<_> = self
             .store
@@ -1180,11 +1194,18 @@ impl DriverManager {
                     ts!("driver.jar_count", count = driver.jars.len())
                 };
                 let this = this.clone();
+                // Resampled to the pixels it covers: drawn from its 64 px file by
+                // the GPU, it would come out stepped (see `rugpui::scaled_image`).
+                let mark_size = rugpui::scaled(DRIVER_MARK_SIZE, cx);
+                let mark =
+                    rugpui::scaled_image(&icons::driver_icon(driver, cx), mark_size, window, cx)
+                        .unwrap_or_else(|| SharedString::new_static(icons::GENERIC_DRIVER).into());
                 div()
                     .id(("driver-row", index))
                     .flex()
-                    .flex_col()
-                    .gap(px(1.))
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.))
                     .px(px(8.))
                     .py(px(5.))
                     .rounded_md()
@@ -1194,23 +1215,32 @@ impl DriverManager {
                     .when(!selected, |row| {
                         row.hover(|row| row.bg(chrome.surface_hover))
                     })
+                    .child(img(mark).size(mark_size).flex_none())
                     .child(
                         div()
-                            .text_size(rugpui::TextSize::Sm.size(cx))
-                            .text_color(chrome.text)
-                            .truncate()
-                            .child(name),
-                    )
-                    .child(
-                        div()
-                            .text_size(rugpui::scaled(10., cx))
-                            .text_color(if driver.jars.is_empty() {
-                                chrome.danger
-                            } else {
-                                chrome.text_muted
-                            })
-                            .truncate()
-                            .child(subtitle),
+                            .flex()
+                            .flex_col()
+                            .gap(px(1.))
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .text_size(rugpui::TextSize::Sm.size(cx))
+                                    .text_color(chrome.text)
+                                    .truncate()
+                                    .child(name),
+                            )
+                            .child(
+                                div()
+                                    .text_size(rugpui::scaled(10., cx))
+                                    .text_color(if driver.jars.is_empty() {
+                                        chrome.danger
+                                    } else {
+                                        chrome.text_muted
+                                    })
+                                    .truncate()
+                                    .child(subtitle),
+                            ),
                     )
                     .on_click(move |_, _window, cx| {
                         this.update(cx, |manager, cx| manager.select(id.clone(), cx));
@@ -1355,6 +1385,38 @@ impl DriverManager {
             .children(running)
             .children(choice)
             .child(hint(ts!("driver.class_hint"), cx))
+    }
+
+    /// The dialect field, and under it what the dialect is when it names a
+    /// dialect profile.
+    fn dialect_row(&self, chrome: &Theme, cx: &mut App) -> impl IntoElement + use<> {
+        // An icon file that is no image is drawn as another mark, which says
+        // nothing of why; the note does.
+        let unreadable = self
+            .form_driver(cx)
+            .and_then(|driver| icons::unreadable_icon(&driver, cx));
+        let notes = dialect_notes(
+            &text(&self.dialect_input, cx),
+            &self.profiles,
+            unreadable.as_deref(),
+        )
+        .into_iter()
+        .map(|(note, problem)| {
+            div()
+                .text_size(rugpui::TextSize::Xs.size(cx))
+                .text_color(if problem {
+                    chrome.danger
+                } else {
+                    chrome.text_muted
+                })
+                .child(note)
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .child(self.dialect_input.clone())
+            .children(notes)
     }
 
     /// Asks the bridge which `java.sql.Driver` implementations the selected
@@ -1956,7 +2018,7 @@ impl DriverManager {
                     .child(labeled_row(
                         self.label_width,
                         ts!("driver.dialect"),
-                        self.dialect_input.clone(),
+                        self.dialect_row(chrome, cx),
                     ))
                     .child(labeled_row(self.label_width, ts!("driver.maven"), maven))
                     .child(labeled_row(self.label_width, ts!("driver.jars"), jars))
@@ -2129,7 +2191,7 @@ impl Render for DriverManager {
         );
         self.watch_scroll(cx);
         let chrome = theme(cx);
-        let list = self.render_list(&chrome, cx);
+        let list = self.render_list(&chrome, window, cx);
         let details = self.render_details(&chrome, cx);
         let footer = self.render_footer(&chrome, cx);
 
@@ -2231,6 +2293,79 @@ fn hint(text: SharedString, cx: &App) -> impl IntoElement + use<> {
         .text_size(rugpui::TextSize::Xs.size(cx))
         .text_color(chrome.text_muted)
         .child(text)
+}
+
+/// The dialect profiles of the configuration directory, read again: what the
+/// manager shows when it opens.
+///
+/// A test reads none. `reload` reads the user's real `<config>/dialects` and
+/// makes it what `DriverStore` offers drivers from for the rest of the test
+/// binary, so a test that opened a manager would hand every test after it the
+/// profiles of whoever ran it.
+fn profiles_now() -> Arc<rudbgen_core::dialects::Report> {
+    if cfg!(test) {
+        rudbgen_core::dialects::current()
+    } else {
+        rudbgen_core::dialects::reload()
+    }
+}
+
+/// What the note under the dialect says, each line with whether it is a
+/// problem: what a profile `dialect` names stands on and where it was read
+/// from, or why it did not load; that its script is not run here; and a newer
+/// shipped version waiting beside it. A problem reading the profiles at all
+/// comes first, whatever the dialect.
+fn dialect_notes(
+    dialect: &str,
+    profiles: &rudbgen_core::dialects::Report,
+    unreadable_icon: Option<&std::path::Path>,
+) -> Vec<(SharedString, bool)> {
+    let mut notes: Vec<(SharedString, bool)> = profiles
+        .problems
+        .iter()
+        .map(|error| (ts!("driver.dialect_profiles_problem", error = error), true))
+        .collect();
+    if let Some(path) = unreadable_icon {
+        notes.push((
+            ts!("driver.icon_unreadable", path = path.display().to_string()),
+            true,
+        ));
+    }
+    let Some(entry) = profiles.entry_for(dialect) else {
+        return notes;
+    };
+    let path = entry.path.display().to_string();
+    match entry.failure() {
+        Some(error) => notes.push((
+            ts!(
+                "driver.dialect_profile_failed_hint",
+                path = path,
+                error = error
+            ),
+            true,
+        )),
+        None => {
+            let base = entry.base.clone().unwrap_or_default();
+            notes.push((
+                ts!("driver.dialect_profile_hint", base = base, path = path),
+                false,
+            ));
+            if let Some(script) = &entry.script {
+                notes.push((ts!("driver.dialect_profile_script", file = script), false));
+            }
+        }
+    }
+    if !entry.pending.is_empty() {
+        let files = entry
+            .pending
+            .iter()
+            .filter_map(|path| path.file_name())
+            .map(|name| name.to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+            .join(", ");
+        notes.push((ts!("driver.dialect_profile_pending", files = files), false));
+    }
+    notes
 }
 
 /// Trimmed content of `input`.
@@ -2764,6 +2899,16 @@ mod tests {
             ts!("driver.url_template"),
             ts!("driver.default_port"),
             ts!("driver.dialect"),
+            ts!("driver.dialect_profile_hint", base = "mysql", path = "p"),
+            ts!(
+                "driver.dialect_profile_failed_hint",
+                path = "p",
+                error = "e"
+            ),
+            ts!("driver.dialect_profile_script", file = "f"),
+            ts!("driver.dialect_profile_pending", files = "f"),
+            ts!("driver.dialect_profiles_problem", error = "e"),
+            ts!("driver.icon_unreadable", path = "p"),
             ts!("driver.maven"),
             ts!("driver.jars"),
             ts!("driver.add_jar"),

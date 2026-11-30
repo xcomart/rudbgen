@@ -366,9 +366,15 @@ impl Workspace {
         let Some(id) = self.deleting_profile.take() else {
             return;
         };
+        let mut jumps = Vec::new();
         let written = generate_pane::read_modify_write(
             ConnectionStore::load,
             |store| {
+                // The hops as the file has them: only a saved hop has a secret.
+                jumps = store
+                    .get(id)
+                    .map(connection_dialog::jump_ids)
+                    .unwrap_or_default();
                 store.remove(id);
             },
             ConnectionStore::save,
@@ -376,7 +382,7 @@ impl Workspace {
         match written {
             Ok(store) => {
                 self.profiles = store;
-                if let Err(error) = SecretStore::delete_all(id) {
+                if let Err(error) = SecretStore::delete_all(id, jumps) {
                     log::warn!("could not remove the secrets of {id}: {error:#}");
                 }
                 // A failure about a profile that is no longer there would be

@@ -31,6 +31,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use rudbkit_core::TunnelConfig;
+use rudbkit_core::builtins::{self, App};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 use uuid::Uuid;
@@ -951,317 +952,13 @@ fn fold_legacy(current: CustomQuery, enabled: Option<bool>, sql: Option<String>)
 /// Dialect id for a database the SQL layer has no special knowledge of.
 const DIALECT_GENERIC: &str = "generic";
 
-/// One of the four queries as a built-in ships it.
-///
-/// The third case is the one worth having a name for: a statement that is the
-/// right answer for a user who needs it, kept in the definition so the driver
-/// editor can offer it, but switched off because the bridge already answers
-/// the same question better for that product.
-enum Seed {
-    /// No statement at all.
-    Absent,
-    /// A statement that ships switched on.
-    On(&'static str),
-    /// A statement that ships switched off, text and all.
-    Off(&'static str),
-}
-
-impl Seed {
-    /// The query this seed makes.
-    fn query(&self) -> CustomQuery {
-        match self {
-            Self::Absent => CustomQuery::default(),
-            Self::On(sql) => CustomQuery::on(*sql),
-            Self::Off(sql) => CustomQuery::off(*sql),
-        }
-    }
-}
-
-/// One built-in driver definition, in the shape the table below is written in.
-///
-/// A struct rather than a tuple so that a dozen string columns cannot be
-/// transposed by accident. There is no column for
-/// [`CustomQueries::columns`]: no stock driver overrides the column list, and
-/// a column of `Seed::Absent` would say nothing.
-struct BuiltinDriver {
-    /// Value of [`DriverDef::id`].
-    id: &'static str,
-    /// Value of [`DriverDef::name`].
-    name: &'static str,
-    /// Value of [`DriverDef::icon`]; every built-in has one.
-    icon: &'static str,
-    /// Value of [`DriverDef::class`].
-    class: &'static str,
-    /// Value of [`DriverDef::maven`]; every built-in is downloadable.
-    maven: &'static str,
-    /// Value of [`DriverDef::url_template`].
-    url_template: &'static str,
-    /// Value of [`DriverDef::default_port`].
-    default_port: Option<u16>,
-    /// Value of [`DriverDef::dialect`].
-    dialect: &'static str,
-    /// Value of [`DriverDef::no_auth`].
-    no_auth: bool,
-    /// Value of [`DriverDef::props`].
-    props: &'static [(&'static str, &'static str)],
-    /// Seed for [`CustomQueries::tables`].
-    tables: Seed,
-    /// Seed for [`CustomQueries::table_comments`].
-    table_comments: Seed,
-    /// Seed for [`CustomQueries::column_comments`].
-    column_comments: Seed,
-}
-
-/// H2's table list, from jdbgen's stock configuration.
-///
-/// H2 2.x answers `getTables` with the SQL standard's `BASE TABLE` where every
-/// other product — and every consumer of the label contract — says `TABLE`.
-/// The `CASE` is what translates it; the rest is the five labels
-/// [`CustomQueries::tables`] requires, spelled with the quoted aliases H2 needs
-/// to keep them upper-case.
-const H2_TABLES_SQL: &str = "select TABLE_CATALOG as \"TABLE_CAT\", TABLE_SCHEMA as \"TABLE_SCHEM\", TABLE_NAME, CASE WHEN TABLE_TYPE='BASE TABLE' THEN 'TABLE' ELSE TABLE_TYPE END AS \"TABLE_TYPE\", REMARKS\nfrom information_schema.tables\nwhere TABLE_CATALOG='${catalog}' and TABLE_SCHEMA='${schema}'";
-
-/// SQL Server's table comments, from jdbgen's stock configuration.
-///
-/// Extended properties are where SQL Server keeps what every other product
-/// calls a comment, and no version of the driver reports them in `REMARKS`.
-/// It ships **off**: the bridge asks the same question itself for this
-/// product, over the whole schema in one statement rather than one table at a
-/// time, and a built-in that switched this on would take that path away. It is
-/// carried anyway because a user whose server disagrees with the bridge needs
-/// somewhere to start from, and because it is what jdbgen sent.
-const MSSQL_TABLE_COMMENTS_SQL: &str = "SELECT OBJNAME, cast(value as varchar(8000)) as VALUE \nFROM fn_listextendedproperty ('MS_DESCRIPTION','schema','${schema}','table',null,null,null)";
-
-/// SQL Server's column comments, from jdbgen's stock configuration.
-///
-/// Off for the reason [`MSSQL_TABLE_COMMENTS_SQL`] is. Its shape is the one
-/// [`CustomQueryKind::ColumnComments`] reads — the column name and the
-/// comment, re-run per table with `${table}` filled in — so it works unedited
-/// the moment a user switches it on.
-const MSSQL_COLUMN_COMMENTS_SQL: &str = "SELECT OBJNAME, cast(value as varchar(8000)) as VALUE \nFROM fn_listextendedproperty ('MS_DESCRIPTION','schema','${schema}','table','${table}','column',null)";
-
-/// Built-in driver definitions, in the order the picker shows them.
-///
-/// The ten products jdbgen ships as stock drivers, merged with the seven
-/// rudbman knew: one entry per product, jdbgen's properties and custom queries
-/// carried over, rudbman's `{host}`/`{port}`/`{database}` URL placeholders kept
-/// (jdbgen's `<databaseHost>` spelling does not survive the merge), and H2 split
-/// into the embedded and the server form because they are two different URLs
-/// and only one of them has a port. Db2 came after the merge, from rudbman's
-/// list again, and sits last so that a picker an older file offers it to grows
-/// at the end — see [`FIRST_BUILTINS`].
-///
-/// The Maven coordinates pin a version that was current when this list was
-/// written and that Central was asked for by name; they are a starting point
-/// for the downloader, not a requirement. Users edit `drivers.json` to move to
-/// another version or to add a driver that is not here.
-const BUILTIN_DRIVERS: &[BuiltinDriver] = &[
-    BuiltinDriver {
-        id: "oracle-thin",
-        name: "Oracle Thin",
-        icon: "oracle",
-        class: "oracle.jdbc.OracleDriver",
-        maven: "com.oracle.database.jdbc:ojdbc11:23.26.3.0.0",
-        // The service-name form; the older SID form is `@//{host}:{port}:{sid}`.
-        url_template: "jdbc:oracle:thin:@//{host}:{port}/{service}",
-        default_port: Some(1521),
-        dialect: "oracle",
-        no_auth: false,
-        // Without it the thin driver reports no `REMARKS` at all: Oracle's
-        // comments live in `ALL_TAB_COMMENTS`, and this is the switch that
-        // makes the driver read them.
-        props: &[("remarksReporting", "true")],
-        tables: Seed::Absent,
-        table_comments: Seed::Absent,
-        column_comments: Seed::Absent,
-    },
-    BuiltinDriver {
-        id: "postgresql",
-        name: "PostgreSQL",
-        icon: "postgresql",
-        class: "org.postgresql.Driver",
-        maven: "org.postgresql:postgresql:42.7.13",
-        url_template: "jdbc:postgresql://{host}:{port}/{database}",
-        default_port: Some(5432),
-        dialect: "postgres",
-        no_auth: false,
-        props: &[],
-        tables: Seed::Absent,
-        table_comments: Seed::Absent,
-        column_comments: Seed::Absent,
-    },
-    BuiltinDriver {
-        id: "mysql",
-        name: "MySQL",
-        icon: "mysql",
-        class: "com.mysql.cj.jdbc.Driver",
-        maven: "com.mysql:mysql-connector-j:26.7.0",
-        url_template: "jdbc:mysql://{host}:{port}/{database}",
-        default_port: Some(3306),
-        dialect: "mysql",
-        no_auth: false,
-        // Connector/J's own `SHOW`-based metadata path answers a truncated
-        // `REMARKS` and no `COLUMN_DEF` for several types; the information
-        // schema answers both.
-        props: &[("useInformationSchema", "true")],
-        tables: Seed::Absent,
-        table_comments: Seed::Absent,
-        column_comments: Seed::Absent,
-    },
-    BuiltinDriver {
-        id: "sqlite",
-        name: "SQLite",
-        icon: "sqlite",
-        class: "org.sqlite.JDBC",
-        maven: "org.xerial:sqlite-jdbc:3.53.2.1",
-        // SQLite is a file, not a service: no host, no port.
-        url_template: "jdbc:sqlite:{file}",
-        default_port: None,
-        dialect: "sqlite",
-        no_auth: true,
-        props: &[],
-        tables: Seed::Absent,
-        table_comments: Seed::Absent,
-        column_comments: Seed::Absent,
-    },
-    BuiltinDriver {
-        id: "h2-embedded",
-        name: "H2 Embedded",
-        icon: "h2",
-        class: "org.h2.Driver",
-        maven: "com.h2database:h2:2.4.240",
-        // A file opened in this process. It takes an exclusive lock, so the
-        // same database cannot be open in a running H2 server at the time.
-        url_template: "jdbc:h2:{file}",
-        default_port: None,
-        dialect: "h2",
-        no_auth: true,
-        props: &[],
-        tables: Seed::On(H2_TABLES_SQL),
-        table_comments: Seed::Absent,
-        column_comments: Seed::Absent,
-    },
-    BuiltinDriver {
-        id: "h2-server",
-        name: "H2 Server",
-        icon: "h2",
-        class: "org.h2.Driver",
-        maven: "com.h2database:h2:2.4.240",
-        url_template: "jdbc:h2:tcp://{host}:{port}/{database}",
-        default_port: Some(9092),
-        dialect: "h2",
-        no_auth: false,
-        props: &[],
-        tables: Seed::On(H2_TABLES_SQL),
-        table_comments: Seed::Absent,
-        column_comments: Seed::Absent,
-    },
-    BuiltinDriver {
-        id: "mssql",
-        name: "Microsoft SQL Server",
-        icon: "mssql",
-        class: "com.microsoft.sqlserver.jdbc.SQLServerDriver",
-        maven: "com.microsoft.sqlserver:mssql-jdbc:13.4.0.jre11",
-        // Semicolon-separated properties, not a path: that is this driver's URL
-        // grammar, not a typo.
-        url_template: "jdbc:sqlserver://{host}:{port};databaseName={database}",
-        default_port: Some(1433),
-        dialect: "mssql",
-        no_auth: false,
-        // From 10.2 the driver encrypts by default and then refuses the
-        // self-signed certificate a development server presents, which reads as
-        // "the driver cannot reach the server". The pair is jdbgen's, and it is
-        // the reason a first connection succeeds at all.
-        props: &[("encrypt", "true"), ("trustServerCertificate", "true")],
-        tables: Seed::Absent,
-        table_comments: Seed::Off(MSSQL_TABLE_COMMENTS_SQL),
-        column_comments: Seed::Off(MSSQL_COLUMN_COMMENTS_SQL),
-    },
-    BuiltinDriver {
-        id: "mariadb",
-        name: "MariaDB",
-        icon: "mariadb",
-        class: "org.mariadb.jdbc.Driver",
-        maven: "org.mariadb.jdbc:mariadb-java-client:3.5.10",
-        url_template: "jdbc:mariadb://{host}:{port}/{database}",
-        default_port: Some(3306),
-        // MariaDB read as `mysql` until a server disagreed: the fork spells a
-        // check-constraint drop `DROP CONSTRAINT` where MySQL spells it
-        // `DROP CHECK`, and answers a syntax error for MySQL's. It has a
-        // dialect of its own now, which is MySQL's in every other spelling.
-        dialect: "mariadb",
-        no_auth: false,
-        props: &[],
-        tables: Seed::Absent,
-        table_comments: Seed::Absent,
-        column_comments: Seed::Absent,
-    },
-    BuiltinDriver {
-        id: "mongodb",
-        name: "MongoDB",
-        icon: "mongodb",
-        class: "com.mongodb.jdbc.MongoDriver",
-        maven: "org.mongodb:mongodb-jdbc:3.0.8",
-        url_template: "jdbc:mongodb://{host}:{port}/{database}",
-        // 27017, the port mongod listens on. jdbgen's stock entry says 3306,
-        // which is MySQL's and is a copy-paste in the file it came from.
-        default_port: Some(27017),
-        dialect: DIALECT_GENERIC,
-        no_auth: false,
-        props: &[],
-        tables: Seed::Absent,
-        table_comments: Seed::Absent,
-        column_comments: Seed::Absent,
-    },
-    BuiltinDriver {
-        id: "cubrid",
-        name: "CUBRID",
-        icon: "cubrid",
-        class: "cubrid.jdbc.driver.CUBRIDDriver",
-        maven: "org.cubrid:cubrid-jdbc:11.3.2.0053",
-        // Colon-separated, and the trailing empty user and password fields are
-        // part of the grammar: `host:port:database:user:password:`.
-        url_template: "jdbc:cubrid:{host}:{port}:{database}:::",
-        default_port: Some(33000),
-        dialect: DIALECT_GENERIC,
-        no_auth: false,
-        props: &[],
-        tables: Seed::Absent,
-        table_comments: Seed::Absent,
-        column_comments: Seed::Absent,
-    },
-    BuiltinDriver {
-        id: "db2",
-        name: "IBM Db2",
-        // jdbgen's icon set, which `assets/drivers` is, has no Db2 mark.
-        icon: "generic",
-        class: "com.ibm.db2.jcc.DB2Driver",
-        // IBM's JCC, the type 4 driver: the one Maven Central carries, and the
-        // same JAR for Db2 on Linux, UNIX and Windows, z/OS and IBM i.
-        maven: "com.ibm.db2:jcc:12.1.5.0",
-        // The database is the one the server catalogs, not a schema: a schema
-        // is picked after connecting, like everywhere else.
-        url_template: "jdbc:db2://{host}:{port}/{database}",
-        default_port: Some(50000),
-        dialect: "db2",
-        no_auth: false,
-        // JCC reports `REMARKS` from `SYSCAT` itself, and the one property
-        // every session wants — the server's text for a failed statement — is
-        // set by the bridge for any JCC driver, built-in or not.
-        props: &[],
-        tables: Seed::Absent,
-        table_comments: Seed::Absent,
-        column_comments: Seed::Absent,
-    },
-];
-
-/// The ids [`BUILTIN_DRIVERS`] held before `drivers.json` began recording
+/// The ids the built-ins held before `drivers.json` began recording
 /// which built-ins it had been offered — see [`DriverStore::offered_builtins`].
 ///
 /// Frozen: this is what a file written before then is read as having been
 /// offered, so a built-in added since appears in it once, and a built-in its
-/// user deleted from it stays deleted. A built-in added later belongs in the
-/// table above and never here.
+/// user deleted from it stays deleted. A built-in added later belongs in
+/// rudbkit's `drivers.yml` and never here.
 const FIRST_BUILTINS: &[&str] = &[
     "oracle-thin",
     "postgresql",
@@ -1282,35 +979,57 @@ impl DriverDef {
     /// empty [`DriverDef::jars`]: the definition says what a driver *is*, the
     /// user still has to supply the JAR.
     pub fn builtins() -> Vec<Self> {
-        BUILTIN_DRIVERS
-            .iter()
-            .map(|builtin| Self {
-                id: builtin.id.to_string(),
-                name: builtin.name.to_string(),
-                icon: Some(builtin.icon.to_string()),
-                class: builtin.class.to_string(),
-                jars: Vec::new(),
-                maven: Some(builtin.maven.to_string()),
-                url_template: builtin.url_template.to_string(),
-                default_port: builtin.default_port,
-                dialect: builtin.dialect.to_string(),
-                no_auth: builtin.no_auth,
-                props: builtin
-                    .props
-                    .iter()
-                    .map(|(key, value)| ((*key).to_string(), (*value).to_string()))
-                    .collect(),
-                custom_queries: CustomQueries {
-                    tables: builtin.tables.query(),
-                    // No stock driver replaces the column list: every product
-                    // here answers `getColumns` with the eleven values the
-                    // label contract asks for.
-                    columns: CustomQuery::default(),
-                    table_comments: builtin.table_comments.query(),
-                    column_comments: builtin.column_comments.query(),
-                },
+        builtins::builtins(App::Rudbgen)
+            .into_iter()
+            .map(|builtin| {
+                let query = |query: Option<builtins::Query>| {
+                    query.map_or_else(CustomQuery::default, |query| CustomQuery {
+                        enabled: query.enabled,
+                        sql: query.sql,
+                    })
+                };
+                Self {
+                    id: builtin.id,
+                    name: builtin.name,
+                    icon: Some(builtin.icon),
+                    class: builtin.class,
+                    jars: Vec::new(),
+                    maven: Some(builtin.maven),
+                    url_template: builtin.url_template,
+                    default_port: builtin.default_port,
+                    dialect: builtin.dialect,
+                    no_auth: builtin.no_auth,
+                    props: builtin.props,
+                    custom_queries: CustomQueries {
+                        tables: query(builtin.queries.tables),
+                        columns: query(builtin.queries.columns),
+                        table_comments: query(builtin.queries.table_comments),
+                        column_comments: query(builtin.queries.column_comments),
+                    },
+                }
             })
             .collect()
+    }
+
+    /// The definition a dialect profile's `driver` section brings: the
+    /// profile `id`'s own, on its dialect, named as the section names it or
+    /// after the profile, and with nothing else a built-in carries.
+    pub fn of_profile(
+        driver: &rudbkit_core::dialects::ProfileDriver,
+        id: &str,
+        profile_name: &str,
+    ) -> Self {
+        Self {
+            id: id.to_string(),
+            name: driver.name_or(profile_name).to_string(),
+            icon: driver.icon.clone(),
+            class: driver.class.clone(),
+            maven: driver.maven.clone(),
+            url_template: driver.url_template.clone(),
+            default_port: driver.default_port,
+            dialect: id.to_string(),
+            ..Self::default()
+        }
     }
 
     /// The table-list query to send, or `None` when the driver's own list is
@@ -1361,10 +1080,15 @@ fn first_builtins() -> Vec<String> {
 }
 
 impl Default for DriverStore {
-    /// The built-in definitions, which is what a machine without a
-    /// `drivers.json` starts from.
+    /// The built-in definitions and those of the loaded dialect profiles,
+    /// which is what a machine without a `drivers.json` starts from.
     fn default() -> Self {
-        let drivers = DriverDef::builtins();
+        let mut drivers = DriverDef::builtins();
+        for driver in crate::dialects::current().drivers() {
+            if !drivers.iter().any(|known| known.id == driver.id) {
+                drivers.push(driver);
+            }
+        }
         Self {
             offered_builtins: drivers.iter().map(|driver| driver.id.clone()).collect(),
             drivers,
@@ -1403,26 +1127,29 @@ impl DriverStore {
         };
         let mut store: Self = serde_json::from_slice(strip_bom(&data))
             .with_context(|| format!("failed to parse drivers from {}", path.display()))?;
-        store.offer_new_builtins();
+        let mut offer = DriverDef::builtins();
+        offer.extend(crate::dialects::current().drivers());
+        store.offer(offer);
         Ok(store)
     }
 
-    /// Appends every built-in this store has not been offered, and records
-    /// that it has been.
+    /// Appends every definition of `offer` this store has not been offered,
+    /// and records that it has been: the built-ins, and the definitions the
+    /// loaded dialect profiles bring.
     ///
     /// Nothing is written back here: the next save records it, and until then
-    /// every load offers the same built-ins again and arrives at the same list.
-    /// A definition of the user's own that already took a built-in's id keeps
-    /// it — the id is what a connection profile refers to, and the user's is
-    /// the definition those profiles were made with.
-    fn offer_new_builtins(&mut self) {
-        for builtin in DriverDef::builtins() {
-            if self.offered_builtins.contains(&builtin.id) {
+    /// every load offers the same definitions again and arrives at the same
+    /// list. A definition of the user's own that already took an offered id
+    /// keeps it — the id is what a connection profile refers to, and the
+    /// user's is the definition those profiles were made with.
+    fn offer(&mut self, offer: Vec<DriverDef>) {
+        for driver in offer {
+            if self.offered_builtins.contains(&driver.id) {
                 continue;
             }
-            self.offered_builtins.push(builtin.id.clone());
-            if self.get(&builtin.id).is_none() {
-                self.drivers.push(builtin);
+            self.offered_builtins.push(driver.id.clone());
+            if self.get(&driver.id).is_none() {
+                self.drivers.push(driver);
             }
         }
     }
@@ -1526,6 +1253,7 @@ mod tests {
             remote_host: "db.internal".to_string(),
             remote_port: 5432,
             local_port: 0,
+            jumps: Vec::new(),
         }
     }
 
@@ -2038,6 +1766,47 @@ mod tests {
         let store = DriverStore::load_from(&dir.path().join("absent.json")).expect("load");
         assert_eq!(store.drivers(), DriverDef::builtins());
         assert!(store.get("postgresql").is_some());
+    }
+
+    /// A dialect profile's definition is offered once, the way a built-in
+    /// released later is: added to a file that has not had it, kept off one
+    /// whose user deleted it, and never over a definition of the user's own
+    /// that took its id.
+    #[test]
+    fn a_profiles_driver_is_offered_once() {
+        let profile = DriverDef {
+            id: "tidb".to_string(),
+            name: "TiDB".to_string(),
+            class: "com.mysql.cj.jdbc.Driver".to_string(),
+            url_template: "jdbc:mysql://{host}:{port}/{database}".to_string(),
+            dialect: "tidb".to_string(),
+            ..DriverDef::default()
+        };
+        let mut store = DriverStore {
+            drivers: Vec::new(),
+            offered_builtins: Vec::new(),
+        };
+        store.offer(vec![profile.clone()]);
+        assert_eq!(store.get("tidb"), Some(&profile));
+
+        store.drivers.clear();
+        store.offer(vec![profile.clone()]);
+        assert_eq!(store.get("tidb"), None, "deleted stays deleted");
+
+        let mine = DriverDef {
+            name: "My TiDB".to_string(),
+            ..profile.clone()
+        };
+        let mut store = DriverStore {
+            drivers: vec![mine.clone()],
+            offered_builtins: Vec::new(),
+        };
+        store.offer(vec![profile]);
+        assert_eq!(
+            store.drivers(),
+            [mine],
+            "the user's definition keeps its id"
+        );
     }
 
     #[test]

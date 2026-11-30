@@ -106,6 +106,12 @@ connect:
   tunnel_passphrase: Passphrase des Schlüssels
   tunnel_remote: Datenbank
   tunnel_hint: Die Datenbank wird so benannt, wie der Bastion-Host sie sieht. rudbgen bindet einen freien lokalen Port und verbindet den Treiber damit.
+  jumps: "Jump-Hosts"
+  jumps_hint: "Hosts, die vor dem Bastion-Host der Reihe nach durchlaufen werden. rudbgen meldet sich nacheinander an jedem an, und der letzte öffnet die Verbindung zum Bastion-Host. Leer lassen, um den Bastion-Host direkt zu erreichen."
+  jump_host: "Jump-Host %{number}"
+  jump_password: "Passwort"
+  jump_remove: "Entfernen"
+  jump_add: "Jump-Host hinzufügen"
 
   test: Testen
   testing: Verbindung wird hergestellt…
@@ -161,6 +167,12 @@ driver:
   url_template: URL-Vorlage
   default_port: Standardport
   dialect: Dialekt
+  dialect_profile_hint: "Ein Profil auf Basis von %{base}, gelesen aus %{path}."
+  dialect_profile_failed_hint: "%{path} wurde nicht geladen, daher lesen die Sitzungen dieses Treibers die Metadaten ohne das Profil: %{error}"
+  dialect_profile_script: "Sein Skript %{file} gehört zu rudbman: rudbgen führt keine Profilskripte aus und nutzt den Rest des Profils."
+  dialect_profile_pending: "Eine neuere Version dieses Profils wurde mit rudbgen ausgeliefert und liegt daneben als %{files}. Übernehmen Sie daraus, was Sie brauchen, und löschen Sie sie dann."
+  dialect_profiles_problem: "Die Dialektprofile konnten nicht alle gelesen werden: %{error}"
+  icon_unreadable: "Das Symbol %{path} konnte nicht als Bild gelesen werden; an seiner Stelle wird ein anderes gezeigt."
   maven: Maven-Koordinate
   jars: JAR-Dateien
   add_jar: JAR hinzufügen…

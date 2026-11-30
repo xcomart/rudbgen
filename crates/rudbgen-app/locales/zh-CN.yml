@@ -106,6 +106,12 @@ connect:
   tunnel_passphrase: 密钥口令
   tunnel_remote: 数据库
   tunnel_hint: 数据库地址填堡垒机所看到的名字。rudbgen 会绑定一个空闲的本地端口，并把驱动接到该端口。
+  jumps: "跳板主机"
+  jumps_hint: "在堡垒机之前依次经过的主机。rudbgen 会依次登录每一台，由最后一台打开到堡垒机的连接。留空则直接连接堡垒机。"
+  jump_host: "跳板主机 %{number}"
+  jump_password: "密码"
+  jump_remove: "移除"
+  jump_add: "添加跳板主机"
 
   test: 测试
   testing: 正在连接…
@@ -160,6 +166,12 @@ driver:
   url_template: URL 模板
   default_port: 默认端口
   dialect: 方言
+  dialect_profile_hint: "基于 %{base} 的配置文件，读取自 %{path}。"
+  dialect_profile_failed_hint: "%{path} 未能加载，因此此驱动的会话不使用该配置文件读取元数据：%{error}"
+  dialect_profile_script: "脚本 %{file} 供 rudbman 使用：rudbgen 不运行配置文件脚本，只使用配置文件的其余部分。"
+  dialect_profile_pending: "rudbgen 附带的此配置文件的新版本以 %{files} 放在它旁边。请把需要的内容合并到配置文件中，然后删除它。"
+  dialect_profiles_problem: "未能读取全部方言配置文件：%{error}"
+  icon_unreadable: "无法将图标 %{path} 读取为图像，改为显示其他标记。"
   maven: Maven 坐标
   jars: JAR 文件
   add_jar: 添加 JAR…

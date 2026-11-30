@@ -106,6 +106,12 @@ connect:
   tunnel_passphrase: 鍵のパスフレーズ
   tunnel_remote: データベース
   tunnel_hint: データベースは踏み台から見える名前で指定します。rudbgen が空いているローカルポートを確保し、ドライバーをそこへ接続します。
+  jumps: "経由ホスト"
+  jumps_hint: "踏み台より先に経由するホストを順に指定します。rudbgen が各ホストへ順にログインし、最後のホストが踏み台への接続を開きます。空のままなら踏み台へ直接接続します。"
+  jump_host: "経由ホスト %{number}"
+  jump_password: "パスワード"
+  jump_remove: "外す"
+  jump_add: "経由ホストを追加"
 
   test: 接続テスト
   testing: 接続しています…
@@ -160,6 +166,12 @@ driver:
   url_template: URL テンプレート
   default_port: 既定のポート
   dialect: 方言
+  dialect_profile_hint: "%{base} をベースにしたプロファイルです。%{path} から読み込みました。"
+  dialect_profile_failed_hint: "%{path} を読み込めなかったため、このドライバーのセッションはプロファイルなしでメタデータを読みます: %{error}"
+  dialect_profile_script: "スクリプト %{file} は rudbman 用です。rudbgen はプロファイルのスクリプトを実行せず、プロファイルの残りを使います。"
+  dialect_profile_pending: "rudbgen に同梱された新しい版のプロファイルが %{files} として隣にあります。必要な内容をプロファイルに取り込んでから削除してください。"
+  dialect_profiles_problem: "方言プロファイルをすべては読み込めませんでした: %{error}"
+  icon_unreadable: "アイコン %{path} を画像として読み込めなかったため、代わりに別のマークを表示しています。"
   maven: Maven 座標
   jars: JAR ファイル
   add_jar: JAR を追加…

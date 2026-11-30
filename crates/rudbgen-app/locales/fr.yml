@@ -106,6 +106,12 @@ connect:
   tunnel_passphrase: Phrase secrète de la clé
   tunnel_remote: Base de données
   tunnel_hint: La base de données est nommée telle que l’hôte de rebond la voit. rudbgen ouvre un port local libre et y branche le pilote.
+  jumps: "Hôtes intermédiaires"
+  jumps_hint: "Hôtes traversés dans l’ordre avant l’hôte de rebond. rudbgen se connecte à chacun tour à tour, et le dernier ouvre la connexion vers l’hôte de rebond. Laissez vide pour joindre l’hôte de rebond directement."
+  jump_host: "Hôte intermédiaire %{number}"
+  jump_password: "Mot de passe"
+  jump_remove: "Retirer"
+  jump_add: "Ajouter un hôte intermédiaire"
 
   test: Tester
   testing: Connexion en cours…
@@ -161,6 +167,12 @@ driver:
   url_template: Modèle d’URL
   default_port: Port par défaut
   dialect: Dialecte
+  dialect_profile_hint: "Un profil fondé sur %{base}, lu depuis %{path}."
+  dialect_profile_failed_hint: "%{path} n’a pas pu être chargé : les sessions de ce pilote lisent donc les métadonnées sans le profil. %{error}"
+  dialect_profile_script: "Son script %{file} est destiné à rudbman : rudbgen n’exécute aucun script de profil et utilise le reste du profil."
+  dialect_profile_pending: "Une version plus récente de ce profil est arrivée avec rudbgen et attend à côté sous le nom %{files}. Reportez-en ce qui vous intéresse dans le profil, puis supprimez-la."
+  dialect_profiles_problem: "Les profils de dialecte n’ont pas tous pu être lus : %{error}"
+  icon_unreadable: "L’icône %{path} n’a pas pu être lue comme image ; une autre est affichée à sa place."
   maven: Coordonnée Maven
   jars: Fichiers JAR
   add_jar: Ajouter un JAR…

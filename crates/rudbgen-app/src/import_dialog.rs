@@ -1361,8 +1361,8 @@ impl Render for ImportDialog {
                             .render(&chrome),
                     ),
             )
-            .children(review_error)
-            .child(self.render_footer(cx));
+            .children(review_error);
+        let footer = self.render_footer(cx);
 
         let on_dismiss = {
             let this = cx.entity();
@@ -1395,13 +1395,16 @@ impl Render for ImportDialog {
                     dialog.release_scrollbar(cx);
                 }),
             )
-            .child(modal(
-                "import-modal",
-                ts!("import.title"),
-                rugpui::scaled(DIALOG_WIDTH, cx),
-                body,
-                on_dismiss,
-            ))
+            .child(
+                modal(
+                    "import-modal",
+                    ts!("import.title"),
+                    rugpui::scaled(DIALOG_WIDTH, cx),
+                    body,
+                    on_dismiss,
+                )
+                .footer(footer),
+            )
     }
 }
 

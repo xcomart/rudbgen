@@ -852,8 +852,7 @@ impl Render for AbbreviationDialog {
             .child(self.render_head(&chrome, cx))
             .child(table)
             .children(complaint)
-            .children(error)
-            .child(footer);
+            .children(error);
 
         let on_dismiss = {
             let this = cx.entity();
@@ -915,6 +914,7 @@ impl Render for AbbreviationDialog {
                     body,
                     on_dismiss,
                 )
+                .footer(footer)
                 // With edits on the form a press beside the dialog is no answer:
                 // `Escape` and Cancel ask before the draft goes, a stray click
                 // does nothing.

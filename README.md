@@ -67,12 +67,26 @@ Linux, each for x86-64 (`x86_64-…`) and ARM64 (`aarch64-…`). **No JDK needed
 every download carries a Java runtime built with `jlink`, and rudbgen uses the
 one next to its executable.
 
-- **Windows** — two downloads, the same program inside.
+- **Windows** — rudbgen is in the Windows Package Manager, so on Windows 10
+  and 11 one command installs it:
+
+  ```powershell
+  winget install Xcomart.Rudbgen
+  ```
+
+  winget downloads the `…-setup.exe` described below from the GitHub release,
+  checks it against the SHA256 recorded in its manifest and installs it for
+  the current user, the native ARM64 build on ARM64 Windows. A new release
+  reaches winget once its manifest is merged
+  into [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs), so
+  it can trail the GitHub release by a day or two.
+
+  The release page itself offers two downloads, the same program inside.
   - `…-setup.exe` is an installer. It installs into your user profile, so it
     needs no administrator rights and raises no UAC prompt, and it adds a
     Start-menu entry plus an **Apps & features** entry you can uninstall from
     later. Uninstalling removes only the program: settings, themes and saved
-    connections stay. This is also what `winget` installs.
+    connections stay.
   - `….zip` is the same tree, portable. Unzip it wherever you like and run
     `rudbgen.exe` from inside the folder — keep the folder together, because
     the executable finds its Java runtime and bridge JAR beside itself.

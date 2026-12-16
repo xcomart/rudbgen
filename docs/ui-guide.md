@@ -531,6 +531,11 @@ rudbgen asks for it.
 theme directory), the interface language, the fonts, the Java heap the embedded
 JVM starts with and its extra arguments, the window chrome, and the default
 overwrite policy. The language changes live — there is nothing to restart.
+Ten themes ship on each side — One Dark, One Light, Solarized Dark, Solarized
+Light, Gruvbox Dark, Dracula, and Catppuccin Frappé, Macchiato, Mocha and
+Latte — each adapting a color scheme published by others under the MIT
+license; [Color themes](../README.md#color-themes) in the README names the
+original, author and license of each.
 **Interface size** scales the whole window — every label, list, tab, menu,
 dialog and bar, not only the text fields, and the icons, checkboxes, glyph
 buttons and fixed columns along with the text they sit beside — from its

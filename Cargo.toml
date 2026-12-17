@@ -47,13 +47,13 @@ members = ["crates/*"]
 # gpui crates below can be overridden by path the same way if they, too, are
 # being edited locally.
 [patch."https://github.com/zed-industries/zed"]
-gpui = { git = "https://github.com/xcomart/rugpui", rev = "158a528cc2333e70cea903dd103f23d392e03b3d" }
-gpui_linux = { git = "https://github.com/xcomart/rugpui", rev = "158a528cc2333e70cea903dd103f23d392e03b3d" }
-gpui_macos = { git = "https://github.com/xcomart/rugpui", rev = "158a528cc2333e70cea903dd103f23d392e03b3d" }
-gpui_windows = { git = "https://github.com/xcomart/rugpui", rev = "158a528cc2333e70cea903dd103f23d392e03b3d" }
+gpui = { git = "https://github.com/xcomart/rugpui", rev = "77425031d7694f63ec6a2c6d8ed0fcf3e0de0c9a" }
+gpui_linux = { git = "https://github.com/xcomart/rugpui", rev = "77425031d7694f63ec6a2c6d8ed0fcf3e0de0c9a" }
+gpui_macos = { git = "https://github.com/xcomart/rugpui", rev = "77425031d7694f63ec6a2c6d8ed0fcf3e0de0c9a" }
+gpui_windows = { git = "https://github.com/xcomart/rugpui", rev = "77425031d7694f63ec6a2c6d8ed0fcf3e0de0c9a" }
 
 [workspace.package]
-version = "0.2.10"
+version = "0.2.11"
 edition = "2024"
 license = "MIT"
 authors = ["rudbgen contributors"]
@@ -61,9 +61,9 @@ repository = "https://github.com/xcomart/rudbgen"
 
 [workspace.dependencies]
 # Shared database infrastructure; keep all three crates on the same revision.
-rudbkit-core = { git = "https://github.com/xcomart/rudbkit", rev = "135f9e943331cfd76fed949d0d73565fd3424054" }
-rudbkit-ssh = { git = "https://github.com/xcomart/rudbkit", rev = "135f9e943331cfd76fed949d0d73565fd3424054" }
-rudbkit-jdbc = { git = "https://github.com/xcomart/rudbkit", rev = "135f9e943331cfd76fed949d0d73565fd3424054" }
+rudbkit-core = { git = "https://github.com/xcomart/rudbkit", rev = "39913283bac97eba4b8a20210397d5fccbbfd078" }
+rudbkit-ssh = { git = "https://github.com/xcomart/rudbkit", rev = "39913283bac97eba4b8a20210397d5fccbbfd078" }
+rudbkit-jdbc = { git = "https://github.com/xcomart/rudbkit", rev = "39913283bac97eba4b8a20210397d5fccbbfd078" }
 
 # --- shared utilities ---
 anyhow = "1"
@@ -208,10 +208,10 @@ jni = { version = "0.22", features = ["invocation"] }
 #
 # All four are built on `rugpui` and taken at one revision along with the gpui the
 # patch table at the top of this file points at.
-rugpui = { git = "https://github.com/xcomart/rugpui", rev = "158a528cc2333e70cea903dd103f23d392e03b3d" }
-rugpui-grid = { git = "https://github.com/xcomart/rugpui", rev = "158a528cc2333e70cea903dd103f23d392e03b3d" }
-rugpui-editor = { git = "https://github.com/xcomart/rugpui", rev = "158a528cc2333e70cea903dd103f23d392e03b3d" }
-rugpui-shell = { git = "https://github.com/xcomart/rugpui", rev = "158a528cc2333e70cea903dd103f23d392e03b3d" }
+rugpui = { git = "https://github.com/xcomart/rugpui", rev = "77425031d7694f63ec6a2c6d8ed0fcf3e0de0c9a" }
+rugpui-grid = { git = "https://github.com/xcomart/rugpui", rev = "77425031d7694f63ec6a2c6d8ed0fcf3e0de0c9a" }
+rugpui-editor = { git = "https://github.com/xcomart/rugpui", rev = "77425031d7694f63ec6a2c6d8ed0fcf3e0de0c9a" }
+rugpui-shell = { git = "https://github.com/xcomart/rugpui", rev = "77425031d7694f63ec6a2c6d8ed0fcf3e0de0c9a" }
 
 # --- internal crates ---
 rudbgen-core = { path = "crates/rudbgen-core" }

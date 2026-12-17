@@ -477,6 +477,13 @@ impl GenerationJob {
         let lines: Vec<SharedString> = self.log.clone();
         let this = cx.entity();
 
+        let footer = div().flex().flex_row().justify_end().child(
+            Button::new("generation-cancel", ts!("common.cancel"))
+                .variant(ButtonVariant::Secondary)
+                .on_click(move |_, _window, cx| {
+                    this.update(cx, |job, cx| job.cancel(cx));
+                }),
+        );
         modal(
             "generation-progress",
             ts!("progress.title"),
@@ -528,18 +535,10 @@ impl GenerationJob {
                                 .children(lines.into_iter().map(|line| div().child(line))),
                         )
                         .with_scrollbar("generation-log-scrollbar", &self.scroll),
-                )
-                .child(
-                    div().flex().flex_row().justify_end().child(
-                        Button::new("generation-cancel", ts!("common.cancel"))
-                            .variant(ButtonVariant::Secondary)
-                            .on_click(move |_, _window, cx| {
-                                this.update(cx, |job, cx| job.cancel(cx));
-                            }),
-                    ),
                 ),
             |_window, _cx| {},
         )
+        .footer(footer)
         // The backdrop does not dismiss a running job: there is nothing to
         // dismiss it to, and a click that quietly abandoned a run half way
         // through would be the worst answer of the three. The panel takes the
@@ -571,6 +570,42 @@ impl GenerationJob {
                 })
         };
 
+        let footer = div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .justify_end()
+            .gap(px(6.))
+            .child(answer(
+                ts!("summary.overwrite"),
+                Decision::Overwrite,
+                "conflict-overwrite",
+                true,
+            ))
+            .child(answer(
+                ts!("summary.skip"),
+                Decision::Skip,
+                "conflict-skip",
+                false,
+            ))
+            .child(answer(
+                ts!("summary.overwrite_all"),
+                Decision::OverwriteAll,
+                "conflict-overwrite-all",
+                false,
+            ))
+            .child(answer(
+                ts!("summary.skip_all"),
+                Decision::SkipAll,
+                "conflict-skip-all",
+                false,
+            ))
+            .child(answer(
+                ts!("common.cancel"),
+                Decision::Cancel,
+                "conflict-cancel",
+                false,
+            ));
         modal(
             "generation-conflict",
             ts!("summary.conflict_title"),
@@ -593,47 +628,10 @@ impl GenerationJob {
                         .text_size(rugpui::TextSize::Xs.size(cx))
                         .text_color(theme.text_muted)
                         .child(shown),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .flex_wrap()
-                        .justify_end()
-                        .gap(px(6.))
-                        .child(answer(
-                            ts!("summary.overwrite"),
-                            Decision::Overwrite,
-                            "conflict-overwrite",
-                            true,
-                        ))
-                        .child(answer(
-                            ts!("summary.skip"),
-                            Decision::Skip,
-                            "conflict-skip",
-                            false,
-                        ))
-                        .child(answer(
-                            ts!("summary.overwrite_all"),
-                            Decision::OverwriteAll,
-                            "conflict-overwrite-all",
-                            false,
-                        ))
-                        .child(answer(
-                            ts!("summary.skip_all"),
-                            Decision::SkipAll,
-                            "conflict-skip-all",
-                            false,
-                        ))
-                        .child(answer(
-                            ts!("common.cancel"),
-                            Decision::Cancel,
-                            "conflict-cancel",
-                            false,
-                        )),
                 ),
             |_window, _cx| {},
         )
+        .footer(footer)
         // `Enter` is the highlighted answer, Overwrite, which holds the
         // keyboard: the question only comes up under the *ask* policy, where
         // replacing the file is what a regeneration is for. `Escape` is
@@ -722,6 +720,27 @@ impl GenerationJob {
             ts!("summary.with_failures")
         };
 
+        let footer = div()
+            .flex()
+            .flex_row()
+            .justify_end()
+            .gap(px(8.))
+            .child(
+                Button::new("summary-open", ts!("summary.open_output"))
+                    .variant(ButtonVariant::Secondary)
+                    .disabled(self.output_dir.is_none())
+                    .on_click(move |_, _window, cx| {
+                        opening.update(cx, |job, cx| job.open_output(cx));
+                    }),
+            )
+            .child(
+                Button::new("summary-close", ts!("common.close"))
+                    .variant(ButtonVariant::Primary)
+                    .focus_handle(&self.default_focus)
+                    .on_click(move |_, _window, cx| {
+                        closing.update(cx, |job, cx| job.close(cx));
+                    }),
+            );
         modal(
             "generation-summary",
             ts!("summary.title"),
@@ -780,34 +799,12 @@ impl GenerationJob {
                                 .children(section(ts!("summary.warnings"), warnings, warning)),
                         )
                         .with_scrollbar("generation-summary-scrollbar", &self.scroll),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .justify_end()
-                        .gap(px(8.))
-                        .child(
-                            Button::new("summary-open", ts!("summary.open_output"))
-                                .variant(ButtonVariant::Secondary)
-                                .disabled(self.output_dir.is_none())
-                                .on_click(move |_, _window, cx| {
-                                    opening.update(cx, |job, cx| job.open_output(cx));
-                                }),
-                        )
-                        .child(
-                            Button::new("summary-close", ts!("common.close"))
-                                .variant(ButtonVariant::Primary)
-                                .focus_handle(&self.default_focus)
-                                .on_click(move |_, _window, cx| {
-                                    closing.update(cx, |job, cx| job.close(cx));
-                                }),
-                        ),
                 ),
             move |_window, cx| {
                 this.update(cx, |job, cx| job.close(cx));
             },
         )
+        .footer(footer)
         .initial_focus(&self.default_focus)
         .on_confirm(move |_window, cx| {
             default.update(cx, |job, cx| job.close(cx));
@@ -821,34 +818,29 @@ impl GenerationJob {
         let this = cx.entity();
         let dismiss = cx.entity();
         let default = cx.entity();
+        let footer = div().flex().flex_row().justify_end().child(
+            Button::new("refused-close", ts!("common.close"))
+                .variant(ButtonVariant::Primary)
+                .focus_handle(&self.default_focus)
+                .on_click(move |_, _window, cx| {
+                    this.update(cx, |job, cx| job.close(cx));
+                }),
+        );
         modal(
             "generation-refused",
             ts!("summary.title"),
             rugpui::scaled(DIALOG_WIDTH, cx),
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(12.))
-                .child(
-                    div()
-                        .text_size(rugpui::TextSize::Sm.size(cx))
-                        .text_color(theme.danger)
-                        .child(message.clone()),
-                )
-                .child(
-                    div().flex().flex_row().justify_end().child(
-                        Button::new("refused-close", ts!("common.close"))
-                            .variant(ButtonVariant::Primary)
-                            .focus_handle(&self.default_focus)
-                            .on_click(move |_, _window, cx| {
-                                this.update(cx, |job, cx| job.close(cx));
-                            }),
-                    ),
-                ),
+            div().flex().flex_col().gap(px(12.)).child(
+                div()
+                    .text_size(rugpui::TextSize::Sm.size(cx))
+                    .text_color(theme.danger)
+                    .child(message.clone()),
+            ),
             move |_window, cx| {
                 dismiss.update(cx, |job, cx| job.close(cx));
             },
         )
+        .footer(footer)
         .initial_focus(&self.default_focus)
         .on_confirm(move |_window, cx| {
             default.update(cx, |job, cx| job.close(cx));

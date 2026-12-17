@@ -84,7 +84,21 @@ longer beside it.
 
 ## Windows
 
-Two downloads, the same program inside.
+rudbgen is in the Windows Package Manager, so on Windows 10 and 11 one command
+installs it:
+
+```powershell
+winget install Xcomart.Rudbgen
+```
+
+winget downloads the `…-setup.exe` described below from the GitHub release,
+checks it against the SHA256 recorded in its manifest and installs it for the
+current user, the same per-user install the installer does on its own. A new
+release reaches winget once its manifest is merged into
+[microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs), so it can
+trail the GitHub release by a day or two.
+
+The release page itself offers two downloads, the same program inside.
 
 - **`…-setup.exe`** — an installer. It installs into your user profile, so it
   needs no administrator rights and raises no UAC prompt, and it adds a

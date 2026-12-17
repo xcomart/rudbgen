@@ -67,12 +67,26 @@ Linux, each for x86-64 (`x86_64-…`) and ARM64 (`aarch64-…`). **No JDK needed
 every download carries a Java runtime built with `jlink`, and rudbgen uses the
 one next to its executable.
 
-- **Windows** — two downloads, the same program inside.
+- **Windows** — rudbgen is in the Windows Package Manager, so on Windows 10
+  and 11 one command installs it:
+
+  ```powershell
+  winget install Xcomart.Rudbgen
+  ```
+
+  winget downloads the `…-setup.exe` described below from the GitHub release,
+  checks it against the SHA256 recorded in its manifest and installs it for
+  the current user, the native ARM64 build on ARM64 Windows. A new release
+  reaches winget once its manifest is merged
+  into [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs), so
+  it can trail the GitHub release by a day or two.
+
+  The release page itself offers two downloads, the same program inside.
   - `…-setup.exe` is an installer. It installs into your user profile, so it
     needs no administrator rights and raises no UAC prompt, and it adds a
     Start-menu entry plus an **Apps & features** entry you can uninstall from
     later. Uninstalling removes only the program: settings, themes and saved
-    connections stay. This is also what `winget` installs.
+    connections stay.
   - `….zip` is the same tree, portable. Unzip it wherever you like and run
     `rudbgen.exe` from inside the folder — keep the folder together, because
     the executable finds its Java runtime and bridge JAR beside itself.
@@ -234,17 +248,17 @@ point at rugpui's copies rather than carry its own.
 
 The heavy lifting is done by these projects:
 
-| Library | Role |
-| --- | --- |
-| [gpui](https://github.com/zed-industries/zed/tree/main/crates/gpui) | GPU-accelerated UI framework, from the Zed editor (a pinned git revision, partly vendored and patched in rugpui) |
-| [jni](https://github.com/jni-rs/jni-rs) | Starts the embedded JVM and calls into the JDBC bridge |
-| [Gson](https://github.com/google/gson) | The bridge's one Java dependency: JSON for metadata and requests |
-| [russh](https://github.com/warp-tech/russh) | Pure-Rust SSH client behind the tunnels, through rudbkit |
-| [tokio](https://github.com/tokio-rs/tokio) | Async runtime for the SSH tunnel |
-| [keyring](https://github.com/open-source-cooperative/keyring-rs) | OS credential store: Windows Credential Manager, macOS Keychain, Secret Service |
-| [RustCrypto](https://github.com/RustCrypto) | `aes`, `aes-gcm`, `cbc`, `pbkdf2` and `sha2`: reading jdbgen's two encryption formats on import |
-| [directories](https://github.com/soc/directories-rs) | Per-platform configuration paths, and where jdbgen keeps its own |
-| [ureq](https://github.com/algesten/ureq) | The one HTTPS client: driver downloads from Maven Central, and the update check |
+| Library | Role | License |
+| --- | --- | --- |
+| [gpui](https://github.com/zed-industries/zed/tree/main/crates/gpui) | GPU-accelerated UI framework, from the Zed editor (a pinned git revision, partly vendored and patched in rugpui) | Apache-2.0 |
+| [jni](https://github.com/jni-rs/jni-rs) | Starts the embedded JVM and calls into the JDBC bridge | MIT OR Apache-2.0 |
+| [Gson](https://github.com/google/gson) | The bridge's one Java dependency: JSON for metadata and requests | Apache-2.0 |
+| [russh](https://github.com/warp-tech/russh) | Pure-Rust SSH client behind the tunnels, through rudbkit | Apache-2.0 |
+| [tokio](https://github.com/tokio-rs/tokio) | Async runtime for the SSH tunnel | MIT |
+| [keyring](https://github.com/open-source-cooperative/keyring-rs) | OS credential store: Windows Credential Manager, macOS Keychain, Secret Service | MIT OR Apache-2.0 |
+| [RustCrypto](https://github.com/RustCrypto) | `aes`, `aes-gcm`, `cbc`, `pbkdf2` and `sha2`: reading jdbgen's two encryption formats on import | MIT OR Apache-2.0 |
+| [directories](https://github.com/soc/directories-rs) | Per-platform configuration paths, and where jdbgen keeps its own | MIT OR Apache-2.0 |
+| [ureq](https://github.com/algesten/ureq) | The one HTTPS client: driver downloads from Maven Central, and the update check | MIT OR Apache-2.0 |
 
 Supporting crates:
 [serde](https://github.com/serde-rs/serde) /
@@ -277,6 +291,29 @@ embedding). Tests additionally use [tempfile](https://github.com/Stebalien/tempf
 and [H2](https://github.com/h2database/h2database) and
 [JUnit](https://github.com/junit-team/junit5) on the bridge side.
 
+Every crate and component that ships, the bundled Java runtime included, with its license, is listed in
+[Third-party licenses](docs/third-party-licenses.md).
+
+### Color themes
+
+None of the built-in palettes is original to rudbgen: each adapts a color
+scheme its author published under the MIT license, and each is both an
+interface theme and an editor theme. The colors are the published ones; which
+color fills which slot, and the few slots an original does not define, are
+rudbgen's own reading of it, so a palette here can differ in detail from the same
+scheme elsewhere.
+
+| Built-in palette | Original | Author | License |
+| --- | --- | --- | --- |
+| One Dark, One Light | Atom's [One Dark](https://github.com/atom/atom/tree/master/packages/one-dark-syntax) and [One Light](https://github.com/atom/atom/tree/master/packages/one-light-syntax) themes | GitHub Inc. | [MIT](https://github.com/atom/atom/blob/master/LICENSE.md) |
+| Solarized Dark, Solarized Light | [Solarized](https://ethanschoonover.com/solarized/) | Ethan Schoonover | [MIT](https://github.com/altercation/solarized/blob/master/LICENSE) |
+| Gruvbox Dark | [gruvbox](https://github.com/morhetz/gruvbox) | Pavel Pertsev (morhetz) | MIT/X11 |
+| Dracula | [Dracula](https://draculatheme.com/) | Dracula Theme, created by Zeno Rocha | [MIT](https://github.com/dracula/dracula-theme/blob/main/LICENSE) |
+| Catppuccin Frappé, Macchiato, Mocha, Latte | [Catppuccin](https://catppuccin.com/): its [palette](https://github.com/catppuccin/palette) (v1.8.0) and [style guide](https://github.com/catppuccin/catppuccin/blob/main/docs/style-guide.md) | Catppuccin | [MIT](https://github.com/catppuccin/catppuccin/blob/main/LICENSE) |
+
+How each built-in maps onto the slots is documented in rugpui's
+[theming guide](https://github.com/xcomart/rugpui/blob/main/docs/theming.md#where-the-built-in-palettes-come-from).
+
 ## AI-assisted development
 
 Parts of the code in this repository were generated with AI coding agents. That
@@ -302,4 +339,6 @@ policy](PRIVACY.md).
 
 ## License
 
-[MIT](LICENSE). The gpui crates rugpui vendors keep their upstream licenses.
+[MIT](LICENSE). The gpui crates rugpui vendors keep their upstream licenses,
+and every third-party component keeps its own; see
+[Third-party licenses](docs/third-party-licenses.md).

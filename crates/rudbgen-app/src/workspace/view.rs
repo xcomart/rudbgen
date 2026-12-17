@@ -879,61 +879,56 @@ impl Workspace {
         let dismissed = cx.entity();
         let default = cx.entity();
 
+        let footer = div()
+            .flex()
+            .flex_row()
+            .justify_end()
+            .gap(px(8.))
+            .child(
+                Button::new("template-close-cancel", ts!("common.cancel"))
+                    .variant(ButtonVariant::Secondary)
+                    .on_click(move |_, window, cx| {
+                        cancel.update(cx, |workspace, cx| {
+                            workspace.cancel_close(window, cx);
+                        });
+                    }),
+            )
+            .child(
+                Button::new("template-close-discard", ts!("template.discard"))
+                    .variant(ButtonVariant::Danger)
+                    .on_click(move |_, window, cx| {
+                        discard.update(cx, |workspace, cx| {
+                            workspace.answer_close(false, window, cx);
+                        });
+                    }),
+            )
+            .child(
+                Button::new("template-close-save", ts!("common.save"))
+                    .variant(ButtonVariant::Primary)
+                    .focus_handle(&self.prompt_focus)
+                    .on_click(move |_, window, cx| {
+                        save.update(cx, |workspace, cx| {
+                            workspace.answer_close(true, window, cx);
+                        });
+                    }),
+            );
         rugpui::modal(
             "template-close",
             ts!("template.close_title"),
             rugpui::scaled(400., cx),
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(14.))
-                .child(
-                    div()
-                        .text_size(rugpui::TextSize::Sm.size(cx))
-                        .text_color(theme.text)
-                        .child(ts!("template.close_question", file = title)),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .justify_end()
-                        .gap(px(8.))
-                        .child(
-                            Button::new("template-close-cancel", ts!("common.cancel"))
-                                .variant(ButtonVariant::Secondary)
-                                .on_click(move |_, window, cx| {
-                                    cancel.update(cx, |workspace, cx| {
-                                        workspace.cancel_close(window, cx);
-                                    });
-                                }),
-                        )
-                        .child(
-                            Button::new("template-close-discard", ts!("template.discard"))
-                                .variant(ButtonVariant::Danger)
-                                .on_click(move |_, window, cx| {
-                                    discard.update(cx, |workspace, cx| {
-                                        workspace.answer_close(false, window, cx);
-                                    });
-                                }),
-                        )
-                        .child(
-                            Button::new("template-close-save", ts!("common.save"))
-                                .variant(ButtonVariant::Primary)
-                                .focus_handle(&self.prompt_focus)
-                                .on_click(move |_, window, cx| {
-                                    save.update(cx, |workspace, cx| {
-                                        workspace.answer_close(true, window, cx);
-                                    });
-                                }),
-                        ),
-                ),
+            div().flex().flex_col().gap(px(14.)).child(
+                div()
+                    .text_size(rugpui::TextSize::Sm.size(cx))
+                    .text_color(theme.text)
+                    .child(ts!("template.close_question", file = title)),
+            ),
             move |window, cx| {
                 dismissed.update(cx, |workspace, cx| {
                     workspace.cancel_close(window, cx);
                 });
             },
         )
+        .footer(footer)
         // `Enter` saves, the highlighted answer, which holds the keyboard;
         // `Escape` is Cancel, which the shell routes (`dismiss_dialog_action`).
         .initial_focus(&self.prompt_focus)

@@ -2825,8 +2825,8 @@ impl Render for ConnectionDialog {
         // The driver manager replaces the form rather than covering it, so the
         // window's tab ring only ever holds controls that are on screen — the
         // same rule the settings dialog's color editor follows.
-        let (title, body) = match self.manager.clone() {
-            Some(manager) => (manager.read(cx).title(), manager.into_any_element()),
+        let (title, body, footer) = match self.manager.clone() {
+            Some(manager) => (manager.read(cx).title(), manager.into_any_element(), None),
             None => {
                 let list = self.render_list(&chrome, cx);
                 let form = self.render_form(&chrome, cx);
@@ -2835,20 +2835,13 @@ impl Render for ConnectionDialog {
                     ts!("connect.title"),
                     div()
                         .flex()
-                        .flex_col()
+                        .flex_row()
                         .min_h_0()
                         .gap(px(12.))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .min_h_0()
-                                .gap(px(12.))
-                                .child(list)
-                                .child(form),
-                        )
-                        .child(footer)
+                        .child(list)
+                        .child(form)
                         .into_any_element(),
+                    Some(footer),
                 )
             }
         };
@@ -2932,6 +2925,7 @@ impl Render for ConnectionDialog {
                     body,
                     on_dismiss,
                 )
+                .when_some(footer, |dialog, footer| dialog.footer(footer))
                 // With edits on the form a press beside the dialog is no answer:
                 // `Escape` and Cancel ask before the draft goes, a stray click
                 // does nothing.

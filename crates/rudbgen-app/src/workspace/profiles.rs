@@ -175,6 +175,29 @@ impl Workspace {
         let (submit, cancel, dismissed, toggle) =
             (cx.entity(), cx.entity(), cx.entity(), cx.entity());
         let name = label_of(&prompt.profile);
+        let footer = div()
+            .flex()
+            .flex_row()
+            .justify_end()
+            .gap(px(8.))
+            .child(
+                Button::new("password-cancel", ts!("common.cancel"))
+                    .variant(ButtonVariant::Secondary)
+                    .on_click(move |_, window, cx| {
+                        cancel.update(cx, |workspace, cx| {
+                            workspace.cancel_password(window, cx);
+                        });
+                    }),
+            )
+            .child(
+                Button::new("password-connect", ts!("connect.connect"))
+                    .variant(ButtonVariant::Primary)
+                    .on_click(move |_, window, cx| {
+                        submit.update(cx, |workspace, cx| {
+                            workspace.submit_password(window, cx);
+                        });
+                    }),
+            );
         Some(
             rugpui::modal(
                 "password-prompt",
@@ -215,36 +238,12 @@ impl Workspace {
                                 cx.notify();
                             });
                         }),
-                    ))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .justify_end()
-                            .gap(px(8.))
-                            .child(
-                                Button::new("password-cancel", ts!("common.cancel"))
-                                    .variant(ButtonVariant::Secondary)
-                                    .on_click(move |_, window, cx| {
-                                        cancel.update(cx, |workspace, cx| {
-                                            workspace.cancel_password(window, cx);
-                                        });
-                                    }),
-                            )
-                            .child(
-                                Button::new("password-connect", ts!("connect.connect"))
-                                    .variant(ButtonVariant::Primary)
-                                    .on_click(move |_, window, cx| {
-                                        submit.update(cx, |workspace, cx| {
-                                            workspace.submit_password(window, cx);
-                                        });
-                                    }),
-                            ),
-                    ),
+                    )),
                 move |window, cx| {
                     dismissed.update(cx, |workspace, cx| workspace.cancel_password(window, cx));
                 },
             )
+            .footer(footer)
             .initial_focus(&gpui::Focusable::focus_handle(prompt.input.read(cx), cx))
             .into_any_element(),
         )
@@ -416,51 +415,44 @@ impl Workspace {
             workspace.deleting_profile = None;
             workspace.return_focus(window, cx);
         };
+        let footer = div()
+            .flex()
+            .flex_row()
+            .justify_end()
+            .gap(px(8.))
+            .child(
+                Button::new("profile-delete-cancel", ts!("common.cancel"))
+                    .variant(ButtonVariant::Secondary)
+                    .focus_handle(&self.prompt_focus)
+                    .on_click(move |_, window, cx| {
+                        cancel.update(cx, |workspace, cx| keep(workspace, window, cx));
+                    }),
+            )
+            .child(
+                Button::new("profile-delete-confirm", ts!("connect.delete"))
+                    .variant(ButtonVariant::Danger)
+                    .on_click(move |_, window, cx| {
+                        delete.update(cx, |workspace, cx| {
+                            workspace.delete_profile(window, cx);
+                        });
+                    }),
+            );
         Some(
             rugpui::modal(
                 "profile-delete",
                 ts!("connect.delete"),
                 rugpui::scaled(400., cx),
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(14.))
-                    .child(
-                        div()
-                            .text_size(rugpui::TextSize::Sm.size(cx))
-                            .text_color(theme.text)
-                            .child(ts!("connect.delete_confirm", name = name)),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .justify_end()
-                            .gap(px(8.))
-                            .child(
-                                Button::new("profile-delete-cancel", ts!("common.cancel"))
-                                    .variant(ButtonVariant::Secondary)
-                                    .focus_handle(&self.prompt_focus)
-                                    .on_click(move |_, window, cx| {
-                                        cancel.update(cx, |workspace, cx| {
-                                            keep(workspace, window, cx)
-                                        });
-                                    }),
-                            )
-                            .child(
-                                Button::new("profile-delete-confirm", ts!("connect.delete"))
-                                    .variant(ButtonVariant::Danger)
-                                    .on_click(move |_, window, cx| {
-                                        delete.update(cx, |workspace, cx| {
-                                            workspace.delete_profile(window, cx);
-                                        });
-                                    }),
-                            ),
-                    ),
+                div().flex().flex_col().gap(px(14.)).child(
+                    div()
+                        .text_size(rugpui::TextSize::Sm.size(cx))
+                        .text_color(theme.text)
+                        .child(ts!("connect.delete_confirm", name = name)),
+                ),
                 move |window, cx| {
                     dismissed.update(cx, |workspace, cx| keep(workspace, window, cx));
                 },
             )
+            .footer(footer)
             // `Enter` keeps the connection, as the focused Cancel does:
             // deleting it is the answer that cannot be taken back.
             .initial_focus(&self.prompt_focus)

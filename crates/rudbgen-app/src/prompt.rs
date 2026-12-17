@@ -39,40 +39,35 @@ pub(crate) fn discard(
     let id = id.into();
     let on_keep = Rc::new(on_keep);
     let (enter, backdrop, button) = (on_keep.clone(), on_keep.clone(), on_keep);
+    let footer = div()
+        .flex()
+        .flex_row()
+        .justify_end()
+        .gap(px(8.))
+        .child(
+            Button::new("discard-keep", ts!("prompt.keep_editing"))
+                .variant(ButtonVariant::Secondary)
+                .focus_handle(keep)
+                .on_click(move |_, window, cx| button(window, cx)),
+        )
+        .child(
+            Button::new("discard-confirm", ts!("prompt.discard"))
+                .variant(ButtonVariant::Danger)
+                .on_click(move |_, window, cx| on_discard(window, cx)),
+        );
     modal(
         id,
         ts!("prompt.discard_title"),
         rugpui::scaled(380., cx),
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(14.))
-            .child(
-                div()
-                    .text_size(TextSize::Sm.size(cx))
-                    .text_color(theme.text)
-                    .child(question),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .justify_end()
-                    .gap(px(8.))
-                    .child(
-                        Button::new("discard-keep", ts!("prompt.keep_editing"))
-                            .variant(ButtonVariant::Secondary)
-                            .focus_handle(keep)
-                            .on_click(move |_, window, cx| button(window, cx)),
-                    )
-                    .child(
-                        Button::new("discard-confirm", ts!("prompt.discard"))
-                            .variant(ButtonVariant::Danger)
-                            .on_click(move |_, window, cx| on_discard(window, cx)),
-                    ),
-            ),
+        div().flex().flex_col().gap(px(14.)).child(
+            div()
+                .text_size(TextSize::Sm.size(cx))
+                .text_color(theme.text)
+                .child(question),
+        ),
         move |window, cx| backdrop(window, cx),
     )
+    .footer(footer)
     .initial_focus(keep)
     .on_confirm(move |window, cx| enter(window, cx))
     .into_any_element()

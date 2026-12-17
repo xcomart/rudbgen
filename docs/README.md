@@ -17,6 +17,7 @@ For how rudbgen is built rather than used:
 |:---|:---|
 | [Architecture](architecture.md) | The design: the decisions, the crate layout, the JNI bridge, the template engine, the milestones |
 | [Progress and handoff](status.md) | How far the work has come, what is left, and how work is done in this repository |
+| [Third-party licenses](third-party-licenses.md) | Every crate and bundled component rudbgen ships, with its license |
 
 ## Where things come from
 

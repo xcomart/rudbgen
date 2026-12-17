@@ -2047,6 +2047,32 @@ impl GeneratePane {
         } else {
             (ts!("common.save"), ButtonVariant::Primary)
         };
+        let footer = div()
+            .flex()
+            .flex_row()
+            .justify_end()
+            .gap(px(8.))
+            .child(
+                Button::new("generate-set-cancel", ts!("common.cancel"))
+                    .variant(ButtonVariant::Secondary)
+                    .on_click({
+                        let cancel = cancel.clone();
+                        move |_, _window, cx| {
+                            cancel.update(cx, |pane, cx| {
+                                pane.naming_set = false;
+                                cx.notify();
+                            });
+                        }
+                    }),
+            )
+            .child(
+                Button::new("generate-set-save", label)
+                    .variant(variant)
+                    .on_click(move |_, _window, cx| {
+                        let name = save.read(cx).set_name.read(cx).content().to_owned();
+                        save.update(cx, |pane, cx| pane.save_as_set(name, cx));
+                    }),
+            );
         modal(
             "generate-set-name",
             ts!("generate.save_as_set"),
@@ -2062,35 +2088,7 @@ impl GeneratePane {
                         .text_size(rugpui::TextSize::Sm.size(cx))
                         .text_color(theme.text_muted)
                         .child(ts!("generate.overwrite_set_note", name = name))
-                }))
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .justify_end()
-                        .gap(px(8.))
-                        .child(
-                            Button::new("generate-set-cancel", ts!("common.cancel"))
-                                .variant(ButtonVariant::Secondary)
-                                .on_click({
-                                    let cancel = cancel.clone();
-                                    move |_, _window, cx| {
-                                        cancel.update(cx, |pane, cx| {
-                                            pane.naming_set = false;
-                                            cx.notify();
-                                        });
-                                    }
-                                }),
-                        )
-                        .child(
-                            Button::new("generate-set-save", label)
-                                .variant(variant)
-                                .on_click(move |_, _window, cx| {
-                                    let name = save.read(cx).set_name.read(cx).content().to_owned();
-                                    save.update(cx, |pane, cx| pane.save_as_set(name, cx));
-                                }),
-                        ),
-                ),
+                })),
             move |_window, cx| {
                 cancel.update(cx, |pane, cx| {
                     pane.naming_set = false;
@@ -2098,6 +2096,7 @@ impl GeneratePane {
                 });
             },
         )
+        .footer(footer)
         .initial_focus(&gpui::Focusable::focus_handle(self.set_name.read(cx), cx))
     }
 
@@ -2115,6 +2114,32 @@ impl GeneratePane {
         let cancel = cx.entity();
         let delete = cx.entity();
         let default = cx.entity();
+        let footer = div()
+            .flex()
+            .flex_row()
+            .justify_end()
+            .gap(px(8.))
+            .child(
+                Button::new("generate-delete-set-cancel", ts!("common.cancel"))
+                    .variant(ButtonVariant::Secondary)
+                    .focus_handle(&self.prompt_focus)
+                    .on_click({
+                        let cancel = cancel.clone();
+                        move |_, _window, cx| {
+                            cancel.update(cx, |pane, cx| {
+                                pane.deleting_set = None;
+                                cx.notify();
+                            });
+                        }
+                    }),
+            )
+            .child(
+                Button::new("generate-delete-set-confirm", ts!("generate.delete_set"))
+                    .variant(ButtonVariant::Danger)
+                    .on_click(move |_, _window, cx| {
+                        delete.update(cx, |pane, cx| pane.delete_set(id, cx));
+                    }),
+            );
         modal(
             "generate-delete-set",
             ts!("generate.delete_set"),
@@ -2123,35 +2148,7 @@ impl GeneratePane {
                 .flex()
                 .flex_col()
                 .gap(px(12.))
-                .child(ts!("generate.delete_set_confirm", name = name))
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .justify_end()
-                        .gap(px(8.))
-                        .child(
-                            Button::new("generate-delete-set-cancel", ts!("common.cancel"))
-                                .variant(ButtonVariant::Secondary)
-                                .focus_handle(&self.prompt_focus)
-                                .on_click({
-                                    let cancel = cancel.clone();
-                                    move |_, _window, cx| {
-                                        cancel.update(cx, |pane, cx| {
-                                            pane.deleting_set = None;
-                                            cx.notify();
-                                        });
-                                    }
-                                }),
-                        )
-                        .child(
-                            Button::new("generate-delete-set-confirm", ts!("generate.delete_set"))
-                                .variant(ButtonVariant::Danger)
-                                .on_click(move |_, _window, cx| {
-                                    delete.update(cx, |pane, cx| pane.delete_set(id, cx));
-                                }),
-                        ),
-                ),
+                .child(ts!("generate.delete_set_confirm", name = name)),
             move |_window, cx| {
                 cancel.update(cx, |pane, cx| {
                     pane.deleting_set = None;
@@ -2159,6 +2156,7 @@ impl GeneratePane {
                 });
             },
         )
+        .footer(footer)
         // `Enter` keeps the set, as the focused Cancel does.
         .initial_focus(&self.prompt_focus)
         .on_confirm(move |_window, cx| {
@@ -2188,6 +2186,29 @@ impl GeneratePane {
         let export = cx.entity();
         let confirm = cx.entity();
         let dismiss = cx.entity();
+        let footer = div()
+            .flex()
+            .flex_row()
+            .justify_end()
+            .gap(px(8.))
+            .child(
+                Button::new("generate-export-cancel", ts!("common.cancel"))
+                    .variant(ButtonVariant::Secondary)
+                    .on_click(move |_, _window, cx| {
+                        cancel.update(cx, |pane, cx| {
+                            pane.exporting = None;
+                            cx.notify();
+                        });
+                    }),
+            )
+            .child(
+                Button::new("generate-export-confirm", ts!("generate.export_button"))
+                    .variant(ButtonVariant::Primary)
+                    .focus_handle(&self.export_focus)
+                    .on_click(move |_, _window, cx| {
+                        export.update(cx, |pane, cx| pane.export_set(cx));
+                    }),
+            );
         modal(
             "generate-export-set",
             ts!("generate.export_title"),
@@ -2221,31 +2242,6 @@ impl GeneratePane {
                         .error
                         .clone()
                         .map(|message| error_line(message, &theme, cx)),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .justify_end()
-                        .gap(px(8.))
-                        .child(
-                            Button::new("generate-export-cancel", ts!("common.cancel"))
-                                .variant(ButtonVariant::Secondary)
-                                .on_click(move |_, _window, cx| {
-                                    cancel.update(cx, |pane, cx| {
-                                        pane.exporting = None;
-                                        cx.notify();
-                                    });
-                                }),
-                        )
-                        .child(
-                            Button::new("generate-export-confirm", ts!("generate.export_button"))
-                                .variant(ButtonVariant::Primary)
-                                .focus_handle(&self.export_focus)
-                                .on_click(move |_, _window, cx| {
-                                    export.update(cx, |pane, cx| pane.export_set(cx));
-                                }),
-                        ),
                 ),
             move |_window, cx| {
                 dismiss.update(cx, |pane, cx| {
@@ -2254,6 +2250,7 @@ impl GeneratePane {
                 });
             },
         )
+        .footer(footer)
         .initial_focus(&self.export_focus)
         .on_confirm(move |_window, cx| {
             confirm.update(cx, |pane, cx| pane.export_set(cx));
@@ -2334,6 +2331,29 @@ impl GeneratePane {
             muted(ts!("generate.import_overwrite_note", name = name))
                 .debug_selector(|| "generate-import-overwrite".to_string())
         });
+        let footer = div()
+            .flex()
+            .flex_row()
+            .justify_end()
+            .gap(px(8.))
+            .child(
+                Button::new("generate-import-cancel", ts!("common.cancel"))
+                    .variant(ButtonVariant::Secondary)
+                    .on_click(move |_, _window, cx| {
+                        cancel.update(cx, |pane, cx| {
+                            pane.importing = None;
+                            cx.notify();
+                        });
+                    }),
+            )
+            .child(
+                Button::new("generate-import-confirm", label)
+                    .variant(variant)
+                    .disabled(typed.trim().is_empty())
+                    .on_click(move |_, _window, cx| {
+                        import.update(cx, |pane, cx| pane.import_set(cx));
+                    }),
+            );
         modal(
             "generate-import-set",
             ts!("generate.import_title"),
@@ -2367,31 +2387,6 @@ impl GeneratePane {
                         .error
                         .clone()
                         .map(|message| error_line(message, &theme, cx)),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .justify_end()
-                        .gap(px(8.))
-                        .child(
-                            Button::new("generate-import-cancel", ts!("common.cancel"))
-                                .variant(ButtonVariant::Secondary)
-                                .on_click(move |_, _window, cx| {
-                                    cancel.update(cx, |pane, cx| {
-                                        pane.importing = None;
-                                        cx.notify();
-                                    });
-                                }),
-                        )
-                        .child(
-                            Button::new("generate-import-confirm", label)
-                                .variant(variant)
-                                .disabled(typed.trim().is_empty())
-                                .on_click(move |_, _window, cx| {
-                                    import.update(cx, |pane, cx| pane.import_set(cx));
-                                }),
-                        ),
                 ),
             move |_window, cx| {
                 dismiss.update(cx, |pane, cx| {
@@ -2400,6 +2395,7 @@ impl GeneratePane {
                 });
             },
         )
+        .footer(footer)
         .initial_focus(&gpui::Focusable::focus_handle(
             self.import_name.read(cx),
             cx,

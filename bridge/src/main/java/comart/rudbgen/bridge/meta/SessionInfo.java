@@ -81,6 +81,7 @@ public final class SessionInfo {
             o.addProperty("max_statement_length", num(md::getMaxStatementLength));
             return o;
         } finally {
+            session.endRead();
             session.unlock();
         }
     }

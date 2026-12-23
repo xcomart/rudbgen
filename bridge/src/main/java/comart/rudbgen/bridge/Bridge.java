@@ -132,6 +132,7 @@ public final class Bridge {
                 }
             }
         } finally {
+            s.endRead();
             s.unlock();
         }
         JsonObject o = new JsonObject();
@@ -183,6 +184,8 @@ public final class Bridge {
         } catch (Throwable t) {
             if (cursor != null) {
                 cursor.closeQuietly();
+            } else {
+                s.endRead();
             }
             throw t;
         } finally {

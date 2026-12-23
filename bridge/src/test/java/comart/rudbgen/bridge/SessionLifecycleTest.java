@@ -72,6 +72,68 @@ class SessionLifecycleTest {
     }
 
     @Test
+    void aReadOnlySessionEndsEachTransactionWithItsRead() {
+        String url = H2.freshUrl();
+        long s = openReadOnly(url, null);
+        H2.exec(s, "create table t(id int)");
+
+        // H2 takes setReadOnly for a hint and lets the insert through, which is
+        // what makes the end of its transaction visible: the row is gone.
+        H2.exec(s, "insert into t values (1)");
+        assertEquals(0L, count(s));
+
+        // A cursor still open keeps its transaction, whatever is read, asked or
+        // refused beside it: ending it could take rows not fetched yet along.
+        long open = H2.query(s, "insert into t values (2)").num("cursor");
+        JsonObject tables = new JsonObject();
+        tables.addProperty("kind", "tables");
+        H2.call(Ops.DESCRIBE, s, 0, tables).assertOk();
+        H2.call(Ops.SESSION_INFO, s, 0, null).assertOk();
+        H2.call(Ops.PING, s, 0, null).assertOk();
+        assertFalse(H2.query(s, "select nothing from nowhere").ok);
+        assertEquals(1L, count(s));
+
+        Resp.of(Bridge.call(Ops.CLOSE_CURSOR, open, 0, null)).assertOk();
+        assertEquals(0L, count(s));
+        H2.close(s);
+    }
+
+    @Test
+    void aReadOnlySessionEndsTheKeepAlivesTransaction() throws Exception {
+        String url = H2.freshUrl();
+        long owner = H2.open(url);
+        H2.exec(owner, "create table t(id int)");
+
+        JsonObject ka = new JsonObject();
+        ka.addProperty("enabled", true);
+        ka.addProperty("interval_s", 1);
+        ka.addProperty("query", "insert into t values (1)");
+        long s = openReadOnly(url, ka);
+        Thread.sleep(1500);
+        assertEquals(0L, count(s));
+        H2.close(s);
+        H2.close(owner);
+    }
+
+    /** Opens the kind of session rudbgen does: read-only, auto-commit off. */
+    private static long openReadOnly(String url, JsonObject keepAlive) {
+        JsonObject extra = new JsonObject();
+        extra.addProperty("read_only", true);
+        extra.addProperty("auto_commit", false);
+        if (keepAlive != null) {
+            extra.add("keep_alive", keepAlive);
+        }
+        return H2.open(url, extra);
+    }
+
+    private static long count(long session) {
+        long cursor = H2.query(session, "select count(*) from t").num("cursor");
+        long rows = Resp.of(Bridge.call(Ops.FETCH, cursor, 10, null)).batch().columns[0].i64[0];
+        Resp.of(Bridge.call(Ops.CLOSE_CURSOR, cursor, 0, null)).assertOk();
+        return rows;
+    }
+
+    @Test
     void keepAliveDoesNotBreakTheSession() throws Exception {
         JsonObject ka = new JsonObject();
         ka.addProperty("enabled", true);

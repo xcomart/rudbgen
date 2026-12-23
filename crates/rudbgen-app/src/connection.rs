@@ -486,8 +486,9 @@ pub fn build_spec(
     spec.props = driver.props.clone();
     spec.props.extend(profile.props.clone());
     // Not a profile switch: rudbgen reads metadata to generate code and never
-    // writes, so every session it opens is read-only, and the bridge refuses
-    // DDL/DML on it. `auto_commit` is off to match — there is nothing to commit.
+    // writes, so every session it opens is read-only. `auto_commit` is off with
+    // it because PostgreSQL's driver has a write refused only inside a
+    // transaction; the bridge ends each one with the read that started it.
     spec.read_only = true;
     spec.auto_commit = false;
     spec.keep_alive = profile.keep_alive.as_ref().map(|keep| KeepAliveSpec {

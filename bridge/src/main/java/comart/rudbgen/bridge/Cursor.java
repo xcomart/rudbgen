@@ -272,6 +272,7 @@ public final class Cursor {
             } catch (SQLException e) {
                 LOG.log(Level.FINE, "cannot close statement", e);
             }
+            session.endRead();
         } finally {
             session.unlock();
         }

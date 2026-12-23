@@ -96,10 +96,11 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::time::Duration;
 
 use rudbgen_jdbc::{
-    Batch, ConnectionSpec, DescribeRequest, Jvm, JvmConfig, Session, StatementSpec, Value,
-    default_bridge_jar,
+    Batch, ConnectionSpec, DescribeRequest, Error, Jvm, JvmConfig, KeepAliveSpec, Session,
+    StatementSpec, Value, default_bridge_jar,
 };
 
 /// The process-wide JVM, started by whichever test needs it first.
@@ -608,14 +609,36 @@ impl Server {
 
 /// Opens one connection to `product` at `url`.
 fn connect(product: Product, url: &str) -> Session {
+    open(product, &spec(product, url))
+}
+
+/// What a connection to `product` at `url` is opened with.
+fn spec(product: Product, url: &str) -> ConnectionSpec {
     let (user, password) = product.credentials();
     let mut spec = ConnectionSpec::new(url.to_string(), product.driver_class())
         .with_credentials(user, password)
         .with_jars([product.jar()]);
     spec.profile = product.profile();
-    Session::open(jvm(), &spec).unwrap_or_else(|error| {
+    spec
+}
+
+fn open(product: Product, spec: &ConnectionSpec) -> Session {
+    Session::open(jvm(), spec).unwrap_or_else(|error| {
         panic!("{} is set but does not connect: {error}", product.url_var())
     })
+}
+
+/// A second session on the product's server, opened the way the application
+/// opens every one of its own: read-only, with auto-commit off.
+///
+/// Only after a [`Server`] of the product, which has checked the URL is set.
+fn reader(product: Product, keep_alive: Option<KeepAliveSpec>) -> Session {
+    let url = std::env::var(product.url_var()).expect("the server is open, so its URL is set");
+    let mut spec = spec(product, &url);
+    spec.read_only = true;
+    spec.auto_commit = false;
+    spec.keep_alive = keep_alive;
+    open(product, &spec)
 }
 
 /// A column as the catalog reports it, which is the only reading these tests
@@ -967,3 +990,168 @@ on_products!(profiled_products_read_their_comments => profiled_comments:
     cockroach Cockroach,
     firebird Firebird,
 );
+
+// --- the application's own session -----------------------------------------
+
+/// What a read leaves behind on the session the application opens: nothing.
+///
+/// A custom query that fails does not take the reads after it along, a write
+/// never reaches the database — refused by the products that enforce
+/// `setReadOnly`, undone with its transaction on the others — and no lock
+/// outlives the read that took it, so somebody else can still change the table.
+fn reads_leave_nothing_behind(server: &Server) {
+    let (parent, child, _) = create_fixture(server);
+    let reader = reader(server.product, None);
+    let count = format!("select count(*) from {parent}");
+
+    for _ in 0..2 {
+        reader
+            .execute(&StatementSpec::new("select nothing from rb_no_such_table"))
+            .expect_err("there is no such table");
+        let columns = reader
+            .describe(&server.narrowed("columns").with_table(&parent))
+            .unwrap_or_else(|error| {
+                panic!("{:?}: a read after a failed one: {error}", server.product)
+            })
+            .items;
+        assert_eq!(columns.len(), 3, "{:?}: {columns:?}", server.product);
+        assert_eq!(scalar(&reader, &count), "0", "{:?}", server.product);
+    }
+
+    let _ = reader.execute(&StatementSpec::new(format!(
+        "insert into {parent} (id, code) values (1, 'one')"
+    )));
+    assert_eq!(scalar(&reader, &count), "0", "{:?}", server.product);
+
+    // The timeout is for the failure this is here to catch: a table the reader
+    // still holds is waited for, on some products without an end.
+    for table in [&child, &parent] {
+        let sql = format!("drop table {table}");
+        server
+            .session
+            .execute(&StatementSpec::new(&sql).with_timeout_s(20))
+            .unwrap_or_else(|error| panic!("{:?}: {sql}: {error}", server.product));
+    }
+}
+
+// Every product but TiDB: Connector/J's `setReadOnly` sends `SET SESSION
+// TRANSACTION READ ONLY`, which TiDB refuses unless
+// `tidb_enable_noop_functions` is on, so no such session opens there.
+on_products!(a_read_leaves_nothing_behind => reads_leave_nothing_behind:
+    postgres Postgres,
+    mysql MySql,
+    mariadb MariaDb,
+    mssql MsSql,
+    oracle Oracle,
+    db2 Db2,
+    cockroach Cockroach,
+    firebird Firebird,
+);
+
+/// The same on PostgreSQL, as the server sees it: between two reads the session
+/// is idle, and not in a transaction, aborted or otherwise.
+///
+/// The transactions themselves have to stay. pgjdbc enforces `setReadOnly` by
+/// starting them `READ ONLY`, so a session with auto-commit on would run the
+/// two writes below.
+#[test]
+fn a_postgres_session_is_idle_between_reads() {
+    let server = server!(Product::Postgres);
+    let reader = reader(Product::Postgres, None);
+    let pid = scalar(&reader, "select pg_backend_pid()");
+    let state = || {
+        scalar(
+            &server.session,
+            &format!("select state from pg_stat_activity where pid = {pid}"),
+        )
+    };
+    let tables = server.narrowed("tables");
+    assert_eq!(state(), "idle", "after a query");
+
+    reader.describe(&tables).expect("the tables");
+    assert_eq!(state(), "idle", "after a describe");
+    reader.info().expect("the session information");
+    assert_eq!(state(), "idle", "after the session information");
+    reader.ping().expect("a ping");
+    assert_eq!(state(), "idle", "after a ping");
+    reader
+        .execute(&StatementSpec::new("select nothing from rb_no_such_table"))
+        .expect_err("there is no such table");
+    assert_eq!(state(), "idle", "after a query that failed");
+    reader.describe(&tables).expect("a read after a failed one");
+
+    let t = server.table("refused");
+    server.exec(&format!("create table {t} (id integer)"));
+    for sql in [
+        format!("insert into {t} values (1)"),
+        format!("create table {t}_too (id integer)"),
+    ] {
+        let error = reader
+            .execute(&StatementSpec::new(&sql))
+            .expect_err("a read-only session writes nothing");
+        let Error::Bridge(error) = error else {
+            panic!("expected an error envelope, got {error:?}")
+        };
+        assert_eq!(error.sql_state.as_deref(), Some("25006"), "{sql}: {error}");
+        assert_eq!(state(), "idle", "after a write that was refused");
+    }
+
+    // Rows still on the server are fetched from the transaction their query
+    // started, so that one outlives the reads that come between two batches.
+    let cursor = reader
+        .execute(&StatementSpec::new("select generate_series(1, 5)").with_fetch_size(2))
+        .expect("the rows");
+    assert_eq!(cursor.fetch(2).expect("the first batch").rows(), 2);
+    reader
+        .describe(&tables)
+        .expect("a read between two batches");
+    assert_eq!(state(), "idle in transaction", "with rows left to fetch");
+    assert_eq!(cursor.fetch(10).expect("the rest").rows(), 3);
+    cursor.close().expect("the cursor closes");
+    assert_eq!(state(), "idle", "after the cursor closed");
+
+    std::thread::scope(|scope| {
+        let running = scope.spawn(|| reader.execute(&StatementSpec::new("select pg_sleep(60)")));
+        for _ in 0..100 {
+            if state() == "active" {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        reader.cancel().expect("the cancel is answered");
+        running
+            .join()
+            .expect("the thread survives")
+            .expect_err("a canceled query fails");
+    });
+    assert_eq!(state(), "idle", "after a query that was canceled");
+    reader
+        .describe(&tables)
+        .expect("a read after a canceled one");
+}
+
+/// A keep-alive query runs on the same connection and fails like any other.
+#[test]
+fn a_failing_keep_alive_leaves_a_postgres_session_readable() {
+    let server = server!(Product::Postgres);
+    let reader = reader(
+        Product::Postgres,
+        Some(KeepAliveSpec {
+            enabled: true,
+            interval_s: 1,
+            query: "select nothing from rb_no_such_table".to_string(),
+        }),
+    );
+    let pid = scalar(&reader, "select pg_backend_pid()");
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(
+        scalar(
+            &server.session,
+            &format!("select state from pg_stat_activity where pid = {pid}"),
+        ),
+        "idle"
+    );
+    reader
+        .describe(&server.narrowed("tables"))
+        .expect("a read after the keep-alive failed");
+}

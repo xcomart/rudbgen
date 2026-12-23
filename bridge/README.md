@@ -154,6 +154,13 @@ that one is opened with its `open_mode` property at `1`
 (`SQLITE_OPEN_READONLY`) unless `props` sets it, so a file that is not there is
 an error rather than a new database.
 
+With `read_only` true and `auto_commit` false, the way rudbgen opens every
+session, the bridge rolls back after each finished operation — failed ones and
+the keep-alive's included — so the session is never left in a transaction, let
+alone an aborted one. An open cursor keeps its transaction until it is closed.
+Do not turn `auto_commit` on instead: pgjdbc enforces `setReadOnly` through the
+transactions it starts (`readOnlyMode=transaction`).
+
 A `driver_class` in IBM's `com.ibm.db2.jcc` package also gets
 `retrieveMessagesFromServerOnGetMessage=true` unless `props` says otherwise:
 without it JCC reports a failed statement as `SQLCODE=…, SQLSTATE=…` and

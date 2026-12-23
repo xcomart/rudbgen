@@ -46,6 +46,9 @@ public final class Session implements AutoCloseable {
     private final String tableCommentsSql;
     private final String columnCommentsSql;
 
+    /** Whether the session was opened to read only; see {@link #endRead()}. */
+    private final boolean readOnly;
+
     /**
      * What this session reads comments with: the dialect profile its driver
      * names, the first detecting profile its product name matches, or the
@@ -74,8 +77,9 @@ public final class Session implements AutoCloseable {
 
     private Session(Connection conn, Loaders.Lease lease, String url, String driverClass,
                     String keepAliveQuery, String tableCommentsSql, String columnCommentsSql,
-                    Vendor vendor) {
+                    boolean readOnly, Vendor vendor) {
         this.conn = conn;
+        this.readOnly = readOnly;
         this.vendor = vendor;
         this.lease = lease;
         this.url = url;
@@ -195,7 +199,8 @@ public final class Session implements AutoCloseable {
             Vendor vendor = ProfileVendor.forSession(Json.obj(req, "profile"),
                     Json.arr(req, "detect_profiles"), conn.getMetaData());
             Session s = new Session(conn, lease, url, driverClass, kaQuery,
-                    sql(req, "table_comments_sql"), sql(req, "column_comments_sql"), vendor);
+                    sql(req, "table_comments_sql"), sql(req, "column_comments_sql"),
+                    readOnly, vendor);
             s.handle = Registry.put(s);
             if (kaInterval > 0) {
                 try {
@@ -300,6 +305,8 @@ public final class Session implements AutoCloseable {
             }
             try (Statement stmt = conn.createStatement()) {
                 stmt.execute(keepAliveQuery);
+            } finally {
+                endRead();
             }
         } catch (Exception e) {
             LOG.log(Level.WARNING, "keep-alive statement failed", e);
@@ -375,6 +382,37 @@ public final class Session implements AutoCloseable {
             dbmeta = conn.getMetaData();
         }
         return dbmeta;
+    }
+
+    /**
+     * Ends the transaction a finished read left open; callers must hold
+     * {@link #lock()}, and call it whether the read worked or not.
+     *
+     * <p>Does something only on a session opened read-only with auto-commit off.
+     * Every statement there starts a transaction, and nobody commits or rolls
+     * back one that changed nothing: left alone it would live as long as the
+     * session, idle on the server, and on PostgreSQL the first statement to fail
+     * would have every later one refused with "current transaction is aborted".
+     * Auto-commit is not the way out, because pgjdbc enforces
+     * {@link Connection#setReadOnly} through the transactions it opens
+     * ({@code readOnlyMode=transaction}) and not at all without them.
+     *
+     * <p>While a cursor is open its transaction stays: the rows it has not
+     * fetched yet can go with it. Closing the last one ends it.
+     */
+    public void endRead() {
+        if (!readOnly || !cursors.isEmpty()) {
+            return;
+        }
+        try {
+            if (!conn.getAutoCommit()) {
+                conn.rollback();
+            }
+        } catch (SQLException | RuntimeException e) {
+            // The read has its answer either way, and a connection that is gone
+            // says so at the next one.
+            LOG.log(Level.FINE, "cannot end a read's transaction", e);
+        }
     }
 
     /**

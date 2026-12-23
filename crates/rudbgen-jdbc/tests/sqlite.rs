@@ -239,6 +239,55 @@ fn sqlite_reports_no_remarks_because_it_has_none() {
     }
 }
 
+/// The session the application opens — read-only, auto-commit off — opens the
+/// file, reads it, and leaves the refusal of a write to SQLite.
+///
+/// The driver takes the flag only as the connection is made: asked afterwards
+/// it threw "Cannot change read-only flag after establishing a connection", so
+/// rudbgen could not open a SQLite database at all.
+#[test]
+fn sqlite_opens_read_only() {
+    if std::env::var_os(URL_VAR).is_none() {
+        println!("skipped: no SQLite database. Set {URL_VAR}.");
+        return;
+    }
+    // A file of its own rather than the one the URL names: a read-only
+    // connection makes none, and an in-memory database would be empty.
+    let dir = tempfile::tempdir().expect("a folder for the database");
+    let open = |name: &str, read_only: bool| {
+        let url = format!("jdbc:sqlite:{}", dir.path().join(name).display());
+        let mut spec = ConnectionSpec::new(url, "org.sqlite.JDBC").with_jars([driver_jar()]);
+        spec.read_only = read_only;
+        spec.auto_commit = !read_only;
+        Session::open(jvm(), &spec)
+    };
+
+    let writer = open("app.db", false).expect("the database opens");
+    for sql in ["create table t (id integer)", "insert into t values (7)"] {
+        writer
+            .execute(&StatementSpec::new(sql))
+            .unwrap_or_else(|error| panic!("{sql}: {error}"));
+    }
+    writer.close().expect("the writer closes");
+
+    let reader = open("app.db", true).expect("a read-only session opens");
+    assert_eq!(reader.info().expect("info").read_only, Some(true));
+    let tables = reader
+        .describe(&DescribeRequest::new("tables").with_table("t"))
+        .expect("a read-only session describes")
+        .items;
+    assert_eq!(tables.len(), 1, "{tables:?}");
+    let error = reader
+        .execute(&StatementSpec::new("insert into t values (8)"))
+        .expect_err("a write is refused");
+    assert!(error.to_string().contains("readonly"), "{error}");
+    reader.close().expect("the reader closes");
+
+    // A mistyped path is an error, not a new empty database.
+    open("missing.db", true).expect_err("there is nothing to read");
+    assert!(!dir.path().join("missing.db").exists());
+}
+
 /// A describe item's `REMARKS`, with null and the empty string read alike.
 ///
 /// A thing nobody commented comes back as one of three values depending on the

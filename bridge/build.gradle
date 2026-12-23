@@ -28,11 +28,13 @@ tasks.withType(Javadoc).configureEach {
 // `crates/rudbgen-jdbc/tests/containers.rs` looks for a driver jar the way
 // `tests/h2.rs` looks for H2's: in the Gradle cache, under
 // `<gradle home>/caches/modules-2/files-2.1/<group>/<artifact>/**`. H2 lands
-// there because the bridge's own Java suite really does use it. These six do
-// not — no Java test in this project ever loads a PostgreSQL or an Oracle
-// driver — so declaring them `testImplementation` would put them on a class
-// path with no use for them and say something untrue about this suite. This
-// configuration fills the cache without claiming they are part of any build.
+// there because the bridge's own Java suite really does use it. All but
+// SQLite's of these do not — no Java test in this project ever loads a
+// PostgreSQL or an Oracle driver — so declaring them `testImplementation`
+// would put them on a class path with no use for them and say something untrue
+// about this suite. This configuration fills the cache without claiming they
+// are part of any build; SQLite's is in both, so that the cache has it without
+// the suite having run.
 configurations {
     drivers
 }
@@ -45,6 +47,9 @@ dependencies {
     implementation 'com.google.code.gson:gson:2.11.0'
 
     testImplementation 'com.h2database:h2:2.5.252'
+    // For SqliteReadOnlyTest: SQLite's driver has a rule about read-only
+    // connections that H2's does not, and it needs no server either.
+    testImplementation 'org.xerial:sqlite-jdbc:3.54.1.0'
     testImplementation 'org.junit.jupiter:junit-jupiter-api:5.10.2'
     testImplementation 'org.junit.jupiter:junit-jupiter-params:5.10.2'
     testRuntimeOnly 'org.junit.jupiter:junit-jupiter-engine:5.10.2'

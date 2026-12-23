@@ -148,6 +148,12 @@ jlink image, or H2 on the test classpath, is reached.
 global mutable state this bridge stays away from. A caller that knows its driver
 should set the real property in `props`.
 
+`read_only` is `Connection.setReadOnly` right after connecting, except for a
+`driver_class` in the `org.sqlite` package, whose driver refuses it by then:
+that one is opened with its `open_mode` property at `1`
+(`SQLITE_OPEN_READONLY`) unless `props` sets it, so a file that is not there is
+an error rather than a new database.
+
 A `driver_class` in IBM's `com.ibm.db2.jcc` package also gets
 `retrieveMessagesFromServerOnGetMessage=true` unless `props` says otherwise:
 without it JCC reports a failed statement as `SQLCODE=…, SQLSTATE=…` and

@@ -159,6 +159,10 @@ public final class Session implements AutoCloseable {
                 // A caller that wants the codes alone sets it to false.
                 props.putIfAbsent("retrieveMessagesFromServerOnGetMessage", "true");
             }
+            boolean readOnly = Json.bool(req, "read_only", false);
+            if (readOnly) {
+                openSqliteReadOnly(driverClass, props);
+            }
 
             conn = driver.connect(url, props);
             if (conn == null) {
@@ -169,7 +173,7 @@ public final class Session implements AutoCloseable {
                         "driver '" + driverClass + "' does not accept the connection URL: " + url);
             }
 
-            if (Json.bool(req, "read_only", false)) {
+            if (readOnly && !conn.isReadOnly()) {
                 conn.setReadOnly(true);
             }
             if (req.has("auto_commit")) {
@@ -214,6 +218,23 @@ public final class Session implements AutoCloseable {
             }
             lease.release();
             throw t;
+        }
+    }
+
+    /**
+     * Has SQLite's driver open the file read-only, which is the only moment it
+     * can: once connected, its {@link Connection#setReadOnly} throws "Cannot
+     * change read-only flag after establishing a connection".
+     *
+     * <p>{@code open_mode} is SQLite's own flag set, and 1 is
+     * {@code SQLITE_OPEN_READONLY}. One the user set is left alone.
+     *
+     * @param driverClass the driver class name; any other driver's is ignored
+     * @param props       the connection properties to add to
+     */
+    static void openSqliteReadOnly(String driverClass, Properties props) {
+        if (driverClass.startsWith("org.sqlite.")) {
+            props.putIfAbsent("open_mode", "1");
         }
     }
 

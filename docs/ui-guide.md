@@ -150,7 +150,13 @@ the same file rudbman reads — rudbman uses all of it; rudbgen takes two parts:
 
 - **The driver definition it brings.** rudbgen ships profiles for **TiDB**,
   **CockroachDB** and **Firebird**, and their drivers join the list the first
-  time rudbgen starts with them. One you delete is not offered again.
+  time rudbgen starts with them. One you delete is not offered again. The
+  connection properties a profile asks for (`driver.props`) are read from it at
+  every connect, under the driver's own and the connection's.
+
+  CockroachDB answers the PostgreSQL driver's 42.7.15 with
+  `at or near "~": syntax error` and lists no table. If your CockroachDB driver
+  has that JAR, replace it with `org.postgresql:postgresql:42.7.14`.
 - **How it reads comments.** A connection whose driver's **Dialect** names a
   profile reads table and column comments the profile's way, over the product
   it stands on; a driver on generic SQL whose server a profile recognizes by

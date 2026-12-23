@@ -51,8 +51,9 @@
 //! the shipped profile the application would hand the bridge, brought into a
 //! folder of the test's own and read by `rudbgen_core::dialects`. TiDB and
 //! CockroachDB log in as `root` with no password; TiDB takes MySQL's driver
-//! JAR and CockroachDB PostgreSQL's, and `RUDBGEN_TEST_FIREBIRD_JAR` overrides
-//! the search for Jaybird.
+//! JAR, and CockroachDB PostgreSQL's at the version its profile names.
+//! `RUDBGEN_TEST_COCKROACH_JAR` and `RUDBGEN_TEST_FIREBIRD_JAR` override the
+//! search for that and for Jaybird.
 //!
 //! The user and password default to `rudbgen`/`rudbgen`, which is what
 //! `docker/compose.yml` sets up for five of the six; `RUDBGEN_TEST_PG_USER`,
@@ -138,12 +139,43 @@ fn driver_jar(env: &str, group: &str, artifact: &str) -> PathBuf {
     })
 }
 
+/// The JAR a shipped dialect profile names for its product, at the version it
+/// names: a product need not take its driver's newest release.
+fn profile_jar(env: &str, driver: &rudbgen_core::DriverDef) -> PathBuf {
+    if std::env::var_os(env).is_some() {
+        return driver_jar(env, "", "");
+    }
+    let maven = driver.maven.as_deref().expect("a coordinate");
+    let [group, artifact, version] = maven.split(':').collect::<Vec<_>>()[..] else {
+        panic!("{maven} is no group:artifact:version");
+    };
+    find_version_in_gradle_cache(group, artifact, Some(version)).unwrap_or_else(|| {
+        panic!(
+            "the {maven} driver JAR was not found.\n\
+             \n\
+             Fetch the drivers into the Gradle cache with:\n\
+             \n    cd bridge && ./gradlew drivers\n\
+             \n\
+             or point {env} at a JAR you already have."
+        )
+    })
+}
+
 /// Walks `<gradle home>/caches/modules-2/files-2.1/<group>/<artifact>/*/*/<artifact>-<version>.jar`.
 ///
 /// The same two-level walk `tests/h2.rs` does, with the coordinates as
 /// arguments rather than baked in: the shape of the cache is fixed, and one
 /// crate with two copies of it would be two places for the same mistake.
 fn find_in_gradle_cache(group: &str, artifact: &str) -> Option<PathBuf> {
+    find_version_in_gradle_cache(group, artifact, None)
+}
+
+/// [`find_in_gradle_cache`], for one version rather than the newest.
+fn find_version_in_gradle_cache(
+    group: &str,
+    artifact: &str,
+    only: Option<&str>,
+) -> Option<PathBuf> {
     let gradle_home = std::env::var_os("GRADLE_USER_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".gradle")))?;
@@ -155,6 +187,9 @@ fn find_in_gradle_cache(group: &str, artifact: &str) -> Option<PathBuf> {
     let mut newest: Option<(String, PathBuf)> = None;
     for version in std::fs::read_dir(&root).ok()?.flatten() {
         let number = version.file_name().to_string_lossy().into_owned();
+        if only.is_some_and(|only| only != number) {
+            continue;
+        }
         // Only the binary artifact. The same directory also holds
         // `-javadoc.jar` and `-sources.jar`, and picking one of those gets a
         // class loader with no classes in it — a ClassNotFoundException a long
@@ -250,7 +285,14 @@ impl Product {
             ),
             Product::Db2 => driver_jar("RUDBGEN_TEST_DB2_JAR", "com.ibm.db2", "jcc"),
             Product::TiDb => Product::MySql.jar(),
-            Product::Cockroach => Product::Postgres.jar(),
+            Product::Cockroach => {
+                let entry = profiles().entry_for("cockroachdb");
+                let driver = entry.and_then(|entry| entry.driver.as_ref());
+                profile_jar(
+                    "RUDBGEN_TEST_COCKROACH_JAR",
+                    driver.expect("the profile brings a driver"),
+                )
+            }
             Product::Firebird => driver_jar(
                 "RUDBGEN_TEST_FIREBIRD_JAR",
                 "org.firebirdsql.jdbc",
@@ -259,24 +301,22 @@ impl Product {
         }
     }
 
-    /// The shipped dialect profile a session of this product opens with, as
-    /// the application would hand it the bridge; `None` for a built-in.
+    /// The id of the shipped dialect profile this product is supported
+    /// through; `None` for a built-in.
+    fn profile_id(self) -> Option<&'static str> {
+        match self {
+            Product::TiDb => Some("tidb"),
+            Product::Cockroach => Some("cockroachdb"),
+            Product::Firebird => Some("firebird"),
+            _ => None,
+        }
+    }
+
+    /// That profile, as the application would hand it the bridge.
     fn profile(self) -> Option<serde_json::Value> {
-        let id = match self {
-            Product::TiDb => "tidb",
-            Product::Cockroach => "cockroachdb",
-            Product::Firebird => "firebird",
-            _ => return None,
-        };
-        static PROFILES: OnceLock<rudbgen_core::dialects::Report> = OnceLock::new();
-        let report = PROFILES.get_or_init(|| {
-            let dir = tempfile::tempdir().expect("a folder for the profiles");
-            rudbgen_core::dialects::sync_shipped(dir.path(), rudbgen_core::dialects::SHIPPED)
-                .expect("the shipped profiles are written");
-            rudbgen_core::dialects::load_from(dir.path())
-        });
+        let id = self.profile_id()?;
         Some(
-            report
+            profiles()
                 .session_profile(id)
                 .unwrap_or_else(|| panic!("the shipped profile {id} loads")),
         )
@@ -320,6 +360,18 @@ impl Product {
             std::env::var(password_var).unwrap_or_else(|_| password.to_string()),
         )
     }
+}
+
+/// The shipped dialect profiles, written into a folder and read from it as the
+/// application does.
+fn profiles() -> &'static rudbgen_core::dialects::Report {
+    static PROFILES: OnceLock<rudbgen_core::dialects::Report> = OnceLock::new();
+    PROFILES.get_or_init(|| {
+        let dir = tempfile::tempdir().expect("a folder for the profiles");
+        rudbgen_core::dialects::sync_shipped(dir.path(), rudbgen_core::dialects::SHIPPED)
+            .expect("the shipped profiles are written");
+        rudbgen_core::dialects::load_from(dir.path())
+    })
 }
 
 /// A connected server, with the two names a `DescribeRequest` has to be
@@ -619,6 +671,9 @@ fn spec(product: Product, url: &str) -> ConnectionSpec {
         .with_credentials(user, password)
         .with_jars([product.jar()]);
     spec.profile = product.profile();
+    if let Some(id) = product.profile_id() {
+        spec.props = profiles().driver_props(id);
+    }
     spec
 }
 
@@ -1034,9 +1089,8 @@ fn reads_leave_nothing_behind(server: &Server) {
     }
 }
 
-// Every product but TiDB: Connector/J's `setReadOnly` sends `SET SESSION
-// TRANSACTION READ ONLY`, which TiDB refuses unless
-// `tidb_enable_noop_functions` is on, so no such session opens there.
+// TiDB among them through its profile's connection properties alone: it refuses
+// the `SET SESSION TRANSACTION READ ONLY` Connector/J sends without them.
 on_products!(a_read_leaves_nothing_behind => reads_leave_nothing_behind:
     postgres Postgres,
     mysql MySql,
@@ -1044,6 +1098,7 @@ on_products!(a_read_leaves_nothing_behind => reads_leave_nothing_behind:
     mssql MsSql,
     oracle Oracle,
     db2 Db2,
+    tidb TiDb,
     cockroach Cockroach,
     firebird Firebird,
 );

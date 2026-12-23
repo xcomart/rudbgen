@@ -9,7 +9,9 @@
 //!
 //! * the **driver definition** its `driver` section brings, offered to
 //!   `drivers.json` once, the way a built-in released later is
-//!   ([`crate::DriverStore`]);
+//!   ([`crate::DriverStore`]), and the connection properties beside it, which
+//!   every session of a driver naming the profile takes
+//!   ([`Report::driver_props`]);
 //! * the **`bridge` half**, merged down its chain of `base`s, which a session
 //!   of a driver naming the profile hands the bridge ([`Report::session_profile`]).
 //!   rudbgen's bridge reads the keys it answers from — `detect`,
@@ -19,6 +21,7 @@
 //! The `sql` half is rudbman's and is read without being looked at. A
 //! profile's Groovy script is not run: rudbgen's bridge has no hooks.
 
+use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
@@ -52,6 +55,9 @@ pub struct Entry {
     /// The driver definition the profile brings, if it has a `driver`
     /// section.
     pub driver: Option<DriverDef>,
+    /// The connection properties that section asks for; see
+    /// [`Report::driver_props`].
+    driver_props: BTreeMap<String, String>,
     /// The script `bridge.script` names, as written. Never run here.
     pub script: Option<String>,
     /// Newer shipped versions of its files, written beside the user's own
@@ -128,6 +134,19 @@ impl Report {
             .filter(|entry| entry.state == State::Loaded)
             .filter_map(|entry| entry.driver.clone())
             .collect()
+    }
+
+    /// The connection properties the product of a driver naming `dialect` needs
+    /// (`driver.props`), when that is a profile that loaded.
+    ///
+    /// For every connect to ask, and no part of [`Self::drivers`]: a definition
+    /// is offered once and then the user's, so one saved before its profile had
+    /// a property would never get it.
+    pub fn driver_props(&self, dialect: &str) -> BTreeMap<String, String> {
+        self.entry_for(dialect)
+            .filter(|entry| entry.state == State::Loaded)
+            .map(|entry| entry.driver_props.clone())
+            .unwrap_or_default()
     }
 
     /// What a session whose driver names `dialect` opens with, when that is
@@ -230,6 +249,7 @@ pub fn load_from(dir: &Path) -> Report {
             aliases: Vec::new(),
             state: State::Loaded,
             driver: None,
+            driver_props: BTreeMap::new(),
             script: None,
             pending: Vec::new(),
             bridge: serde_json::json!({}),
@@ -252,10 +272,10 @@ pub fn load_from(dir: &Path) -> Report {
                     entry.bridge =
                         serde_json::to_value(bridge).unwrap_or_else(|_| serde_json::json!({}));
                 }
-                entry.driver = file
-                    .driver
-                    .as_ref()
-                    .map(|driver| DriverDef::of_profile(driver, &id, &file.name));
+                if let Some(driver) = &file.driver {
+                    entry.driver = Some(DriverDef::of_profile(driver, &id, &file.name));
+                    entry.driver_props = driver.props.clone();
+                }
                 entry.aliases = file.aliases;
                 entry.name = Some(file.name);
                 entry.base = Some(file.base);

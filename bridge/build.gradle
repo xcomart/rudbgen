@@ -37,6 +37,9 @@ tasks.withType(Javadoc).configureEach {
 // the suite having run.
 configurations {
     drivers
+    // CockroachDB's, which is PostgreSQL's at a release of its own: apart from
+    // the others, where Gradle would settle on one of the two.
+    cockroachDrivers
 }
 
 dependencies {
@@ -66,6 +69,8 @@ dependencies {
     drivers 'com.ibm.db2:jcc:12.1.5.0'
     // Firebird's, for the shipped profile of a product no built-in reads.
     drivers 'org.firebirdsql.jdbc:jaybird:6.0.7'
+    // The coordinate of rudbkit's dialects/cockroachdb.yml, which says why.
+    cockroachDrivers 'org.postgresql:postgresql:42.7.14'
 }
 
 // Resolution *is* the work: a file in the cache is all the Rust tests want.
@@ -77,7 +82,7 @@ tasks.register('drivers') {
     description = 'Downloads the PostgreSQL, MySQL, MariaDB, Oracle, SQL Server, Db2, and ' +
         'SQLite JDBC drivers into the Gradle cache, where the Rust container tests ' +
         '(crates/rudbgen-jdbc/tests/containers.rs) find them.'
-    def jars = configurations.drivers
+    def jars = configurations.drivers + configurations.cockroachDrivers
     inputs.files jars
     doLast {
         jars.each { println it.absolutePath }

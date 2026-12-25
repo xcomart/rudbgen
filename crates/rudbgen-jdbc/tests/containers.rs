@@ -51,8 +51,9 @@
 //! the shipped profile the application would hand the bridge, brought into a
 //! folder of the test's own and read by `rudbgen_core::dialects`. TiDB and
 //! CockroachDB log in as `root` with no password; TiDB takes MySQL's driver
-//! JAR and CockroachDB PostgreSQL's, and `RUDBGEN_TEST_FIREBIRD_JAR` overrides
-//! the search for Jaybird.
+//! JAR, and CockroachDB PostgreSQL's at the version its profile names.
+//! `RUDBGEN_TEST_COCKROACH_JAR` and `RUDBGEN_TEST_FIREBIRD_JAR` override the
+//! search for that and for Jaybird.
 //!
 //! The user and password default to `rudbgen`/`rudbgen`, which is what
 //! `docker/compose.yml` sets up for five of the six; `RUDBGEN_TEST_PG_USER`,
@@ -96,10 +97,11 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::time::Duration;
 
 use rudbgen_jdbc::{
-    Batch, ConnectionSpec, DescribeRequest, Jvm, JvmConfig, Session, StatementSpec, Value,
-    default_bridge_jar,
+    Batch, ConnectionSpec, DescribeRequest, Error, Jvm, JvmConfig, KeepAliveSpec, Session,
+    StatementSpec, Value, default_bridge_jar,
 };
 
 /// The process-wide JVM, started by whichever test needs it first.
@@ -137,12 +139,43 @@ fn driver_jar(env: &str, group: &str, artifact: &str) -> PathBuf {
     })
 }
 
+/// The JAR a shipped dialect profile names for its product, at the version it
+/// names: a product need not take its driver's newest release.
+fn profile_jar(env: &str, driver: &rudbgen_core::DriverDef) -> PathBuf {
+    if std::env::var_os(env).is_some() {
+        return driver_jar(env, "", "");
+    }
+    let maven = driver.maven.as_deref().expect("a coordinate");
+    let [group, artifact, version] = maven.split(':').collect::<Vec<_>>()[..] else {
+        panic!("{maven} is no group:artifact:version");
+    };
+    find_version_in_gradle_cache(group, artifact, Some(version)).unwrap_or_else(|| {
+        panic!(
+            "the {maven} driver JAR was not found.\n\
+             \n\
+             Fetch the drivers into the Gradle cache with:\n\
+             \n    cd bridge && ./gradlew drivers\n\
+             \n\
+             or point {env} at a JAR you already have."
+        )
+    })
+}
+
 /// Walks `<gradle home>/caches/modules-2/files-2.1/<group>/<artifact>/*/*/<artifact>-<version>.jar`.
 ///
 /// The same two-level walk `tests/h2.rs` does, with the coordinates as
 /// arguments rather than baked in: the shape of the cache is fixed, and one
 /// crate with two copies of it would be two places for the same mistake.
 fn find_in_gradle_cache(group: &str, artifact: &str) -> Option<PathBuf> {
+    find_version_in_gradle_cache(group, artifact, None)
+}
+
+/// [`find_in_gradle_cache`], for one version rather than the newest.
+fn find_version_in_gradle_cache(
+    group: &str,
+    artifact: &str,
+    only: Option<&str>,
+) -> Option<PathBuf> {
     let gradle_home = std::env::var_os("GRADLE_USER_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".gradle")))?;
@@ -154,6 +187,9 @@ fn find_in_gradle_cache(group: &str, artifact: &str) -> Option<PathBuf> {
     let mut newest: Option<(String, PathBuf)> = None;
     for version in std::fs::read_dir(&root).ok()?.flatten() {
         let number = version.file_name().to_string_lossy().into_owned();
+        if only.is_some_and(|only| only != number) {
+            continue;
+        }
         // Only the binary artifact. The same directory also holds
         // `-javadoc.jar` and `-sources.jar`, and picking one of those gets a
         // class loader with no classes in it — a ClassNotFoundException a long
@@ -249,7 +285,14 @@ impl Product {
             ),
             Product::Db2 => driver_jar("RUDBGEN_TEST_DB2_JAR", "com.ibm.db2", "jcc"),
             Product::TiDb => Product::MySql.jar(),
-            Product::Cockroach => Product::Postgres.jar(),
+            Product::Cockroach => {
+                let entry = profiles().entry_for("cockroachdb");
+                let driver = entry.and_then(|entry| entry.driver.as_ref());
+                profile_jar(
+                    "RUDBGEN_TEST_COCKROACH_JAR",
+                    driver.expect("the profile brings a driver"),
+                )
+            }
             Product::Firebird => driver_jar(
                 "RUDBGEN_TEST_FIREBIRD_JAR",
                 "org.firebirdsql.jdbc",
@@ -258,24 +301,22 @@ impl Product {
         }
     }
 
-    /// The shipped dialect profile a session of this product opens with, as
-    /// the application would hand it the bridge; `None` for a built-in.
+    /// The id of the shipped dialect profile this product is supported
+    /// through; `None` for a built-in.
+    fn profile_id(self) -> Option<&'static str> {
+        match self {
+            Product::TiDb => Some("tidb"),
+            Product::Cockroach => Some("cockroachdb"),
+            Product::Firebird => Some("firebird"),
+            _ => None,
+        }
+    }
+
+    /// That profile, as the application would hand it the bridge.
     fn profile(self) -> Option<serde_json::Value> {
-        let id = match self {
-            Product::TiDb => "tidb",
-            Product::Cockroach => "cockroachdb",
-            Product::Firebird => "firebird",
-            _ => return None,
-        };
-        static PROFILES: OnceLock<rudbgen_core::dialects::Report> = OnceLock::new();
-        let report = PROFILES.get_or_init(|| {
-            let dir = tempfile::tempdir().expect("a folder for the profiles");
-            rudbgen_core::dialects::sync_shipped(dir.path(), rudbgen_core::dialects::SHIPPED)
-                .expect("the shipped profiles are written");
-            rudbgen_core::dialects::load_from(dir.path())
-        });
+        let id = self.profile_id()?;
         Some(
-            report
+            profiles()
                 .session_profile(id)
                 .unwrap_or_else(|| panic!("the shipped profile {id} loads")),
         )
@@ -319,6 +360,18 @@ impl Product {
             std::env::var(password_var).unwrap_or_else(|_| password.to_string()),
         )
     }
+}
+
+/// The shipped dialect profiles, written into a folder and read from it as the
+/// application does.
+fn profiles() -> &'static rudbgen_core::dialects::Report {
+    static PROFILES: OnceLock<rudbgen_core::dialects::Report> = OnceLock::new();
+    PROFILES.get_or_init(|| {
+        let dir = tempfile::tempdir().expect("a folder for the profiles");
+        rudbgen_core::dialects::sync_shipped(dir.path(), rudbgen_core::dialects::SHIPPED)
+            .expect("the shipped profiles are written");
+        rudbgen_core::dialects::load_from(dir.path())
+    })
 }
 
 /// A connected server, with the two names a `DescribeRequest` has to be
@@ -608,14 +661,39 @@ impl Server {
 
 /// Opens one connection to `product` at `url`.
 fn connect(product: Product, url: &str) -> Session {
+    open(product, &spec(product, url))
+}
+
+/// What a connection to `product` at `url` is opened with.
+fn spec(product: Product, url: &str) -> ConnectionSpec {
     let (user, password) = product.credentials();
     let mut spec = ConnectionSpec::new(url.to_string(), product.driver_class())
         .with_credentials(user, password)
         .with_jars([product.jar()]);
     spec.profile = product.profile();
-    Session::open(jvm(), &spec).unwrap_or_else(|error| {
+    if let Some(id) = product.profile_id() {
+        spec.props = profiles().driver_props(id);
+    }
+    spec
+}
+
+fn open(product: Product, spec: &ConnectionSpec) -> Session {
+    Session::open(jvm(), spec).unwrap_or_else(|error| {
         panic!("{} is set but does not connect: {error}", product.url_var())
     })
+}
+
+/// A second session on the product's server, opened the way the application
+/// opens every one of its own: read-only, with auto-commit off.
+///
+/// Only after a [`Server`] of the product, which has checked the URL is set.
+fn reader(product: Product, keep_alive: Option<KeepAliveSpec>) -> Session {
+    let url = std::env::var(product.url_var()).expect("the server is open, so its URL is set");
+    let mut spec = spec(product, &url);
+    spec.read_only = true;
+    spec.auto_commit = false;
+    spec.keep_alive = keep_alive;
+    open(product, &spec)
 }
 
 /// A column as the catalog reports it, which is the only reading these tests
@@ -967,3 +1045,168 @@ on_products!(profiled_products_read_their_comments => profiled_comments:
     cockroach Cockroach,
     firebird Firebird,
 );
+
+// --- the application's own session -----------------------------------------
+
+/// What a read leaves behind on the session the application opens: nothing.
+///
+/// A custom query that fails does not take the reads after it along, a write
+/// never reaches the database — refused by the products that enforce
+/// `setReadOnly`, undone with its transaction on the others — and no lock
+/// outlives the read that took it, so somebody else can still change the table.
+fn reads_leave_nothing_behind(server: &Server) {
+    let (parent, child, _) = create_fixture(server);
+    let reader = reader(server.product, None);
+    let count = format!("select count(*) from {parent}");
+
+    for _ in 0..2 {
+        reader
+            .execute(&StatementSpec::new("select nothing from rb_no_such_table"))
+            .expect_err("there is no such table");
+        let columns = reader
+            .describe(&server.narrowed("columns").with_table(&parent))
+            .unwrap_or_else(|error| {
+                panic!("{:?}: a read after a failed one: {error}", server.product)
+            })
+            .items;
+        assert_eq!(columns.len(), 3, "{:?}: {columns:?}", server.product);
+        assert_eq!(scalar(&reader, &count), "0", "{:?}", server.product);
+    }
+
+    let _ = reader.execute(&StatementSpec::new(format!(
+        "insert into {parent} (id, code) values (1, 'one')"
+    )));
+    assert_eq!(scalar(&reader, &count), "0", "{:?}", server.product);
+
+    // The timeout is for the failure this is here to catch: a table the reader
+    // still holds is waited for, on some products without an end.
+    for table in [&child, &parent] {
+        let sql = format!("drop table {table}");
+        server
+            .session
+            .execute(&StatementSpec::new(&sql).with_timeout_s(20))
+            .unwrap_or_else(|error| panic!("{:?}: {sql}: {error}", server.product));
+    }
+}
+
+// TiDB among them through its profile's connection properties alone: it refuses
+// the `SET SESSION TRANSACTION READ ONLY` Connector/J sends without them.
+on_products!(a_read_leaves_nothing_behind => reads_leave_nothing_behind:
+    postgres Postgres,
+    mysql MySql,
+    mariadb MariaDb,
+    mssql MsSql,
+    oracle Oracle,
+    db2 Db2,
+    tidb TiDb,
+    cockroach Cockroach,
+    firebird Firebird,
+);
+
+/// The same on PostgreSQL, as the server sees it: between two reads the session
+/// is idle, and not in a transaction, aborted or otherwise.
+///
+/// The transactions themselves have to stay. pgjdbc enforces `setReadOnly` by
+/// starting them `READ ONLY`, so a session with auto-commit on would run the
+/// two writes below.
+#[test]
+fn a_postgres_session_is_idle_between_reads() {
+    let server = server!(Product::Postgres);
+    let reader = reader(Product::Postgres, None);
+    let pid = scalar(&reader, "select pg_backend_pid()");
+    let state = || {
+        scalar(
+            &server.session,
+            &format!("select state from pg_stat_activity where pid = {pid}"),
+        )
+    };
+    let tables = server.narrowed("tables");
+    assert_eq!(state(), "idle", "after a query");
+
+    reader.describe(&tables).expect("the tables");
+    assert_eq!(state(), "idle", "after a describe");
+    reader.info().expect("the session information");
+    assert_eq!(state(), "idle", "after the session information");
+    reader.ping().expect("a ping");
+    assert_eq!(state(), "idle", "after a ping");
+    reader
+        .execute(&StatementSpec::new("select nothing from rb_no_such_table"))
+        .expect_err("there is no such table");
+    assert_eq!(state(), "idle", "after a query that failed");
+    reader.describe(&tables).expect("a read after a failed one");
+
+    let t = server.table("refused");
+    server.exec(&format!("create table {t} (id integer)"));
+    for sql in [
+        format!("insert into {t} values (1)"),
+        format!("create table {t}_too (id integer)"),
+    ] {
+        let error = reader
+            .execute(&StatementSpec::new(&sql))
+            .expect_err("a read-only session writes nothing");
+        let Error::Bridge(error) = error else {
+            panic!("expected an error envelope, got {error:?}")
+        };
+        assert_eq!(error.sql_state.as_deref(), Some("25006"), "{sql}: {error}");
+        assert_eq!(state(), "idle", "after a write that was refused");
+    }
+
+    // Rows still on the server are fetched from the transaction their query
+    // started, so that one outlives the reads that come between two batches.
+    let cursor = reader
+        .execute(&StatementSpec::new("select generate_series(1, 5)").with_fetch_size(2))
+        .expect("the rows");
+    assert_eq!(cursor.fetch(2).expect("the first batch").rows(), 2);
+    reader
+        .describe(&tables)
+        .expect("a read between two batches");
+    assert_eq!(state(), "idle in transaction", "with rows left to fetch");
+    assert_eq!(cursor.fetch(10).expect("the rest").rows(), 3);
+    cursor.close().expect("the cursor closes");
+    assert_eq!(state(), "idle", "after the cursor closed");
+
+    std::thread::scope(|scope| {
+        let running = scope.spawn(|| reader.execute(&StatementSpec::new("select pg_sleep(60)")));
+        for _ in 0..100 {
+            if state() == "active" {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        reader.cancel().expect("the cancel is answered");
+        running
+            .join()
+            .expect("the thread survives")
+            .expect_err("a canceled query fails");
+    });
+    assert_eq!(state(), "idle", "after a query that was canceled");
+    reader
+        .describe(&tables)
+        .expect("a read after a canceled one");
+}
+
+/// A keep-alive query runs on the same connection and fails like any other.
+#[test]
+fn a_failing_keep_alive_leaves_a_postgres_session_readable() {
+    let server = server!(Product::Postgres);
+    let reader = reader(
+        Product::Postgres,
+        Some(KeepAliveSpec {
+            enabled: true,
+            interval_s: 1,
+            query: "select nothing from rb_no_such_table".to_string(),
+        }),
+    );
+    let pid = scalar(&reader, "select pg_backend_pid()");
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(
+        scalar(
+            &server.session,
+            &format!("select state from pg_stat_activity where pid = {pid}"),
+        ),
+        "idle"
+    );
+    reader
+        .describe(&server.narrowed("tables"))
+        .expect("a read after the keep-alive failed");
+}

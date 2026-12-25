@@ -48,6 +48,31 @@ fn every_shipped_profile_loads_with_its_driver() {
     }
 }
 
+/// A profile's connection properties are asked of the report at each connect and
+/// kept out of the definition, which is saved; one that does not load has none.
+#[test]
+fn a_profiles_properties_are_the_reports_to_give() {
+    let (dir, report) = shipped();
+    let props = report.driver_props("TiDB");
+    assert_eq!(props["readOnlyPropagatesToServer"], "false");
+    let driver = report
+        .drivers()
+        .into_iter()
+        .find(|driver| driver.id == "tidb")
+        .expect("its definition");
+    assert!(driver.props.is_empty(), "{:?}", driver.props);
+    assert!(report.driver_props("mysql").is_empty(), "a built-in");
+
+    let text = fs::read_to_string(dir.path().join("tidb.yml")).expect("read");
+    write(
+        dir.path(),
+        "lost.yml",
+        &text.replace("base: mysql", "base: nowhere"),
+    );
+    let report = load_from(dir.path());
+    assert!(report.driver_props("lost").is_empty(), "did not load");
+}
+
 /// A session of a profile hands the bridge the built-in its chain ends in and
 /// its `bridge` half, and never a script: rudbgen runs none.
 #[test]

@@ -28,13 +28,18 @@ tasks.withType(Javadoc).configureEach {
 // `crates/rudbgen-jdbc/tests/containers.rs` looks for a driver jar the way
 // `tests/h2.rs` looks for H2's: in the Gradle cache, under
 // `<gradle home>/caches/modules-2/files-2.1/<group>/<artifact>/**`. H2 lands
-// there because the bridge's own Java suite really does use it. These six do
-// not — no Java test in this project ever loads a PostgreSQL or an Oracle
-// driver — so declaring them `testImplementation` would put them on a class
-// path with no use for them and say something untrue about this suite. This
-// configuration fills the cache without claiming they are part of any build.
+// there because the bridge's own Java suite really does use it. All but
+// SQLite's of these do not — no Java test in this project ever loads a
+// PostgreSQL or an Oracle driver — so declaring them `testImplementation`
+// would put them on a class path with no use for them and say something untrue
+// about this suite. This configuration fills the cache without claiming they
+// are part of any build; SQLite's is in both, so that the cache has it without
+// the suite having run.
 configurations {
     drivers
+    // CockroachDB's, which is PostgreSQL's at a release of its own: apart from
+    // the others, where Gradle would settle on one of the two.
+    cockroachDrivers
 }
 
 dependencies {
@@ -45,6 +50,9 @@ dependencies {
     implementation 'com.google.code.gson:gson:2.11.0'
 
     testImplementation 'com.h2database:h2:2.5.252'
+    // For SqliteReadOnlyTest: SQLite's driver has a rule about read-only
+    // connections that H2's does not, and it needs no server either.
+    testImplementation 'org.xerial:sqlite-jdbc:3.54.1.0'
     testImplementation 'org.junit.jupiter:junit-jupiter-api:5.10.2'
     testImplementation 'org.junit.jupiter:junit-jupiter-params:5.10.2'
     testRuntimeOnly 'org.junit.jupiter:junit-jupiter-engine:5.10.2'
@@ -61,6 +69,8 @@ dependencies {
     drivers 'com.ibm.db2:jcc:12.1.5.0'
     // Firebird's, for the shipped profile of a product no built-in reads.
     drivers 'org.firebirdsql.jdbc:jaybird:6.0.7'
+    // The coordinate of rudbkit's dialects/cockroachdb.yml, which says why.
+    cockroachDrivers 'org.postgresql:postgresql:42.7.14'
 }
 
 // Resolution *is* the work: a file in the cache is all the Rust tests want.
@@ -72,7 +82,7 @@ tasks.register('drivers') {
     description = 'Downloads the PostgreSQL, MySQL, MariaDB, Oracle, SQL Server, Db2, and ' +
         'SQLite JDBC drivers into the Gradle cache, where the Rust container tests ' +
         '(crates/rudbgen-jdbc/tests/containers.rs) find them.'
-    def jars = configurations.drivers
+    def jars = configurations.drivers + configurations.cockroachDrivers
     inputs.files jars
     doLast {
         jars.each { println it.absolutePath }

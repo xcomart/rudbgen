@@ -90,6 +90,7 @@ public final class Describe {
             out.add("items", items);
             return out;
         } finally {
+            session.endRead();
             session.unlock();
         }
     }

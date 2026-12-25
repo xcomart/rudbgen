@@ -475,6 +475,18 @@ pub fn build_spec(
     credentials: &Credentials,
     url: &str,
 ) -> ConnectionSpec {
+    let profiles = rudbgen_core::dialects::current();
+    build_spec_on(&profiles, profile, driver, credentials, url)
+}
+
+/// [`build_spec`], with the dialect profiles it reads.
+fn build_spec_on(
+    profiles: &rudbgen_core::dialects::Report,
+    profile: &ConnectionProfile,
+    driver: &DriverDef,
+    credentials: &Credentials,
+    url: &str,
+) -> ConnectionSpec {
     let mut spec = ConnectionSpec::new(url, &driver.class);
     spec.jars = driver.jars.clone();
     spec.username = (!profile.username.is_empty()).then(|| profile.username.clone());
@@ -483,11 +495,15 @@ pub fn build_spec(
     // carries what every connection to that product needs — Oracle's
     // `remarksReporting`, MySQL's `useInformationSchema`, SQL Server's
     // `encrypt` pair — and a profile is always allowed to overrule its driver.
-    spec.props = driver.props.clone();
+    // Under both, what the driver's dialect profile asks for: read from it
+    // here, since a definition saved before it asked does not say.
+    spec.props = profiles.driver_props(&driver.dialect);
+    spec.props.extend(driver.props.clone());
     spec.props.extend(profile.props.clone());
     // Not a profile switch: rudbgen reads metadata to generate code and never
-    // writes, so every session it opens is read-only, and the bridge refuses
-    // DDL/DML on it. `auto_commit` is off to match — there is nothing to commit.
+    // writes, so every session it opens is read-only. `auto_commit` is off with
+    // it because PostgreSQL's driver has a write refused only inside a
+    // transaction; the bridge ends each one with the read that started it.
     spec.read_only = true;
     spec.auto_commit = false;
     spec.keep_alive = profile.keep_alive.as_ref().map(|keep| KeepAliveSpec {
@@ -508,7 +524,6 @@ pub fn build_spec(
     // driver names: its comment queries and its namespace rule, over the
     // built-in it stands on. A driver on generic SQL, or on a profile that did
     // not load, lets the bridge find one by the server's product name instead.
-    let profiles = rudbgen_core::dialects::current();
     match profiles.session_profile(&driver.dialect) {
         Some(profile) => spec.profile = Some(profile),
         None => {
@@ -986,6 +1001,43 @@ mod tests {
         );
         // And the profile's own.
         assert_eq!(spec.props.get("ssl").map(String::as_str), Some("true"));
+    }
+
+    /// Under both is what the driver's dialect profile asks for, which a
+    /// definition saved without it gets too.
+    #[test]
+    fn the_dialect_profiles_properties_are_under_the_drivers_own() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        rudbgen_core::dialects::sync_shipped(dir.path(), rudbgen_core::dialects::SHIPPED)
+            .expect("the shipped profiles");
+        let profiles = rudbgen_core::dialects::load_from(dir.path());
+        let profile = ConnectionProfile::new("x", "tidb", "jdbc:mysql://h:4000/d", "root");
+        let mut driver = DriverDef {
+            class: "com.mysql.cj.jdbc.Driver".into(),
+            jars: vec!["/tmp/mysql.jar".into()],
+            dialect: "tidb".into(),
+            ..DriverDef::default()
+        };
+        let read_only = |driver: &DriverDef| {
+            let credentials = Credentials::typed(None, None);
+            let mut spec = build_spec_on(
+                &profiles,
+                &profile,
+                driver,
+                &credentials,
+                "jdbc:mysql://h:4000/d",
+            );
+            spec.props.remove("readOnlyPropagatesToServer")
+        };
+
+        assert_eq!(read_only(&driver).as_deref(), Some("false"));
+        driver
+            .props
+            .insert("readOnlyPropagatesToServer".into(), "true".into());
+        assert_eq!(read_only(&driver).as_deref(), Some("true"));
+        driver.props.clear();
+        driver.dialect = "mysql".into();
+        assert_eq!(read_only(&driver), None, "MySQL's server keeps it");
     }
 
     #[test]

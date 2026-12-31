@@ -20,7 +20,7 @@ or generation workflow before implementing them.
 ## Set up a development checkout
 
 Use Git, stable Rust with `rustfmt` and `clippy` (CI and the release builds pin
-Rust 1.98.0), a native compiler toolchain, and JDK 17 or newer. CI uses JDK 17.
+Rust 1.100.0), a native compiler toolchain, and JDK 17 or newer. CI uses JDK 17.
 Set `JAVA_HOME` to the JDK and put its `bin` directory on `PATH`. The Gradle wrapper is included; a separate Gradle install
 is unnecessary. Windows needs MSVC and the Windows SDK; macOS needs Xcode
 command line tools.

@@ -2,38 +2,31 @@
 resolver = "3"
 members = ["crates/*"]
 
-# gpui is not taken from crates.io: 0.2.2 is still the newest published version
-# and it predates the split of the crate into a platform-independent core
-# (`gpui`), a façade that picks a backend at compile time (`gpui_platform`) and
-# the backends themselves, which is the shape every API below is written
-# against. It comes from a pinned revision of Zed's monorepo instead — a
-# revision and never a branch, because the monorepo's main moves several times a
-# day and a floating dependency would make two checkouts of this repository
-# build different applications.
+# gpui comes from crates.io at an exact version, split into a
+# platform-independent core (`gpui`), a façade that picks a backend at compile
+# time (`gpui_platform`) and the backends themselves (`gpui_platform_linux`,
+# `gpui_platform_macos`, `gpui_platform_windows`).
 #
-# Four of those crates carry patches, for four things Zed has no answer of its
-# own for: moving an open window between the platform's caption and the
-# application's own, X11's `is_transparent` ignoring client-side decorations,
-# X11 having no counterpart to Wayland's `org_kde_kwin_blur`, and macOS 26
-# blurring nothing behind a window whose `NSVisualEffectView` Liquid Glass
-# rebuilt. rudbgen does not carry those trees itself: `rugpui` — the widget kit
-# this application draws with, and which is written against the same gpui —
+# Four of those crates carry patches for things gpui has no answer of its own
+# for, moving an open window between the platform's caption and the
+# application's own and blurring what is behind a window on X11 and macOS 26
+# among them. rudbgen does not carry those trees itself: `rugpui` — the widget
+# kit this application draws with, and which is written against the same gpui —
 # vendors them and documents them hunk by hunk in its own root manifest. The
 # table below simply points at rugpui's copies, so that there is one vendored
 # gpui and not two.
 #
 # The patch table is not optional and its four entries are not optional either.
-# Without it this workspace would resolve gpui from Zed's monorepo while `rugpui`
-# resolved it from the patched copy, two gpui crates would end up in one binary,
-# and the `Global`s the widgets install would be invisible to the application.
+# Cargo ignores the patch table of a dependency, so without this one the widgets
+# would be built against the published gpui, which has none of what they call.
 #
-# `rugpui` and the three crates built on it are `git` dependencies now that
-# `https://github.com/xcomart/rugpui` is published, and the four gpui crates
-# below are pinned the same way. All eight entries — the four crates in
+# `rugpui` and the three crates built on it are `git` dependencies on
+# `https://github.com/xcomart/rugpui`, and the four gpui crates below are
+# pinned the same way. All eight entries — the four crates in
 # `[workspace.dependencies]` and the four here — name the *same* revision:
 # that is what makes them one source rather than several checkouts of the
-# same repository, and so what keeps one gpui in the link. Bumping to a newer
-# rugpui revision means moving all eight together.
+# same repository. Bumping to a newer rugpui revision means moving all eight
+# together, and the gpui version with them when rugpui has moved to another.
 #
 # Working on rugpui and rudbgen at once still works without publishing every
 # change: a `.cargo/config.toml` at the repository root (not committed) can
@@ -46,11 +39,11 @@ members = ["crates/*"]
 # to override the git dependencies with a sibling checkout; the four vendored
 # gpui crates below can be overridden by path the same way if they, too, are
 # being edited locally.
-[patch."https://github.com/zed-industries/zed"]
-gpui = { git = "https://github.com/xcomart/rugpui", rev = "bcd84759bc965d8bbeed9a52fa91e302fe90aeb2" }
-gpui_linux = { git = "https://github.com/xcomart/rugpui", rev = "bcd84759bc965d8bbeed9a52fa91e302fe90aeb2" }
-gpui_macos = { git = "https://github.com/xcomart/rugpui", rev = "bcd84759bc965d8bbeed9a52fa91e302fe90aeb2" }
-gpui_windows = { git = "https://github.com/xcomart/rugpui", rev = "bcd84759bc965d8bbeed9a52fa91e302fe90aeb2" }
+[patch.crates-io]
+gpui = { git = "https://github.com/xcomart/rugpui", rev = "6babf030cc860cecd1337f62bfd77b31babdf2dd" }
+gpui_platform_linux = { git = "https://github.com/xcomart/rugpui", rev = "6babf030cc860cecd1337f62bfd77b31babdf2dd" }
+gpui_platform_macos = { git = "https://github.com/xcomart/rugpui", rev = "6babf030cc860cecd1337f62bfd77b31babdf2dd" }
+gpui_platform_windows = { git = "https://github.com/xcomart/rugpui", rev = "6babf030cc860cecd1337f62bfd77b31babdf2dd" }
 
 [workspace.package]
 version = "0.2.12"
@@ -166,11 +159,9 @@ rust-i18n = "4"
 sys-locale = "0.3"
 
 # --- GUI: Zed's GPU-accelerated UI framework ---
-# Two crates, one revision, and the revision has to be spelled out in both: a
-# git dependency is identified by URL *and* revision, so naming the same commit
-# twice is what makes them one source rather than two checkouts of the same
-# repository. See the patch table at the top of this file for why a revision at
-# all, and for what the patched copies put back on top of it.
+# Two crates at one exact version, because rugpui's vendored crates are made
+# from that version and patch no other. See the patch table at the top of this
+# file for what they put back on top of it.
 #
 # `gpui` is the platform-independent core, and everything the application
 # writes is against it. `gpui_platform` is the façade that links a backend in
@@ -178,8 +169,8 @@ sys-locale = "0.3"
 # features are empty by default and the backend inherits them, so the two
 # display servers Linux might be running under have to be asked for by name;
 # `font-kit` is macOS's text stack and is inert elsewhere.
-gpui = { git = "https://github.com/zed-industries/zed", rev = "56934ec0560bce8929025497411de7f5322fb6ca" }
-gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "56934ec0560bce8929025497411de7f5322fb6ca", features = [
+gpui = "=0.3.0"
+gpui_platform = { version = "=0.3.0", features = [
     "font-kit",
     "wayland",
     "x11",
@@ -208,10 +199,10 @@ jni = { version = "0.22", features = ["invocation"] }
 #
 # All four are built on `rugpui` and taken at one revision along with the gpui the
 # patch table at the top of this file points at.
-rugpui = { git = "https://github.com/xcomart/rugpui", rev = "bcd84759bc965d8bbeed9a52fa91e302fe90aeb2" }
-rugpui-grid = { git = "https://github.com/xcomart/rugpui", rev = "bcd84759bc965d8bbeed9a52fa91e302fe90aeb2" }
-rugpui-editor = { git = "https://github.com/xcomart/rugpui", rev = "bcd84759bc965d8bbeed9a52fa91e302fe90aeb2" }
-rugpui-shell = { git = "https://github.com/xcomart/rugpui", rev = "bcd84759bc965d8bbeed9a52fa91e302fe90aeb2" }
+rugpui = { git = "https://github.com/xcomart/rugpui", rev = "6babf030cc860cecd1337f62bfd77b31babdf2dd" }
+rugpui-grid = { git = "https://github.com/xcomart/rugpui", rev = "6babf030cc860cecd1337f62bfd77b31babdf2dd" }
+rugpui-editor = { git = "https://github.com/xcomart/rugpui", rev = "6babf030cc860cecd1337f62bfd77b31babdf2dd" }
+rugpui-shell = { git = "https://github.com/xcomart/rugpui", rev = "6babf030cc860cecd1337f62bfd77b31babdf2dd" }
 
 # --- internal crates ---
 rudbgen-core = { path = "crates/rudbgen-core" }

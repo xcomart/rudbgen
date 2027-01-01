@@ -231,6 +231,45 @@ fn two_templates(
     (dir, window)
 }
 
+/// Templates picked together on the welcome screen bring the strip up with the
+/// last of them on top, and the strip shows that one however many there are.
+#[gpui::test]
+fn a_strip_that_opens_crowded_shows_its_active_tab(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        app_settings::init(cx);
+        rugpui::init(cx);
+        rugpui_editor::init(cx);
+    });
+    silence_the_update_check();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let window = cx.add_window(|window, cx| Workspace::new(TitlebarStyle::Custom, window, cx));
+    cx.run_until_parked();
+    window
+        .update(cx, |workspace, _window, cx| {
+            for number in 0..40 {
+                let file = dir.path().join(format!("template-{number}.java"));
+                std::fs::write(&file, "class A {}\n").expect("the template is written");
+                workspace.open_template(file, cx);
+            }
+        })
+        .expect("the window is open");
+    cx.run_until_parked();
+
+    window
+        .update(cx, |workspace, _window, _cx| {
+            let strip = workspace.pane.scroll_handle();
+            let active = workspace.pane.active_index();
+            assert_eq!(active, workspace.pane.items().len() - 1);
+            let tab = strip.bounds_for_item(active).expect("the strip was drawn");
+            assert!(strip.max_offset().x > px(0.), "the strip has room");
+            assert!(
+                tab.right() + strip.offset().x <= strip.bounds().right() + px(1.),
+                "the active tab is out of sight"
+            );
+        })
+        .expect("the window is open");
+}
+
 /// `Ctrl+PageDown` and `Ctrl+PageUp` walk the strip and wrap at its ends; the
 /// numbered chords go straight to a tab.
 #[gpui::test]

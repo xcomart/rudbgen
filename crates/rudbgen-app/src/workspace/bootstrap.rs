@@ -233,15 +233,15 @@ pub(super) fn bind_shortcuts(cx: &mut App) {
     };
 
     cx.bind_keys(vec![
-        KeyBinding::new(&format!("{modifier}-q"), Quit, None),
-        KeyBinding::new(&format!("{modifier}-n"), NewConnection, Some(KEY_CONTEXT)),
-        KeyBinding::new(&format!("{modifier}-,"), OpenSettings, Some(KEY_CONTEXT)),
+        rugpui::key_binding(&format!("{modifier}-q"), Quit, None),
+        rugpui::key_binding(&format!("{modifier}-n"), NewConnection, Some(KEY_CONTEXT)),
+        rugpui::key_binding(&format!("{modifier}-,"), OpenSettings, Some(KEY_CONTEXT)),
         // `Ctrl+B` is what every editor with a sidebar binds it to, and unlike
         // an editing chord it has no contender inside a template editor.
-        KeyBinding::new(&format!("{modifier}-b"), ToggleExplorer, Some(KEY_CONTEXT)),
+        rugpui::key_binding(&format!("{modifier}-b"), ToggleExplorer, Some(KEY_CONTEXT)),
         // The panel on the other edge, on the letter it starts with. Nothing
         // else in the shell claims it, and no editor does either.
-        KeyBinding::new(&format!("{modifier}-i"), ToggleInspector, Some(KEY_CONTEXT)),
+        rugpui::key_binding(&format!("{modifier}-i"), ToggleInspector, Some(KEY_CONTEXT)),
         // The chord the run gets: `F5`, which runs the thing in every IDE and
         // means nothing to a template editor. `Ctrl+G` used to be it, and is
         // "go to line" in VS Code, JetBrains and Sublime — so a habit pressed
@@ -255,8 +255,8 @@ pub(super) fn bind_shortcuts(cx: &mut App) {
         // the editor deliberately binds neither it nor `Ctrl+Space`, which is
         // what asks for a completion in every editor that has one. The preview
         // toggle takes the letter of the thing it shows.
-        KeyBinding::new(&format!("{modifier}-s"), SaveTemplate, Some(KEY_CONTEXT)),
-        KeyBinding::new(
+        rugpui::key_binding(&format!("{modifier}-s"), SaveTemplate, Some(KEY_CONTEXT)),
+        rugpui::key_binding(
             &format!("{modifier}-shift-p"),
             ToggleLivePreview,
             Some(KEY_CONTEXT),
@@ -280,7 +280,7 @@ pub(super) fn bind_shortcuts(cx: &mut App) {
         KeyBinding::new("ctrl-pageup", PrevTab, Some(KEY_CONTEXT)),
         KeyBinding::new("ctrl-tab", NextTab, Some(KEY_CONTEXT)),
         KeyBinding::new("ctrl-shift-tab", PrevTab, Some(KEY_CONTEXT)),
-        KeyBinding::new(&format!("{modifier}-w"), CloseTab, Some(KEY_CONTEXT)),
+        rugpui::key_binding(&format!("{modifier}-w"), CloseTab, Some(KEY_CONTEXT)),
         // A way onto the strip itself, where the arrows walk it and `Delete`
         // closes: `F6`, the key that moves between the regions of a window
         // in browsers and on Windows. The template editor would otherwise
@@ -290,22 +290,22 @@ pub(super) fn bind_shortcuts(cx: &mut App) {
         // `Ctrl+N` makes a new profile — gpui matches these deeper contexts
         // ahead of the shell's, which would read the same chords as "save the
         // template behind the backdrop" and "reopen this dialog".
-        KeyBinding::new(
+        rugpui::key_binding(
             &format!("{modifier}-s"),
             SaveDialog,
             Some(connection_dialog::KEY_CONTEXT),
         ),
-        KeyBinding::new(
+        rugpui::key_binding(
             &format!("{modifier}-n"),
             NewProfile,
             Some(connection_dialog::KEY_CONTEXT),
         ),
-        KeyBinding::new(
+        rugpui::key_binding(
             &format!("{modifier}-s"),
             SaveDialog,
             Some(crate::abbreviation_dialog::KEY_CONTEXT),
         ),
-        KeyBinding::new(
+        rugpui::key_binding(
             &format!("{modifier}-s"),
             SaveDialog,
             Some(crate::settings_dialog::KEY_CONTEXT),
@@ -318,7 +318,7 @@ pub(super) fn bind_shortcuts(cx: &mut App) {
     }
     // The first nine tabs by number, as a browser has them.
     cx.bind_keys((0..9).map(|index| {
-        KeyBinding::new(
+        rugpui::key_binding(
             &format!("{modifier}-{}", index + 1),
             SelectTab(index),
             Some(KEY_CONTEXT),
@@ -489,54 +489,68 @@ pub(super) fn run() {
         })
         .detach();
 
-        let bounds = window_bounds(&settings.window, cx);
-        // Read once, here: `appears_transparent` is what strips the platform
-        // caption, and both Windows and macOS decide that when the window is
-        // created. Changing the setting later cannot reach an open window,
-        // which is why the settings dialog has to say a restart is needed.
-        let titlebar = settings.window.titlebar;
-        cx.open_window(
-            WindowOptions {
-                window_bounds: Some(bounds),
-                titlebar: Some(TitlebarOptions {
-                    title: Some(APP_NAME.into()),
-                    appears_transparent: titlebar == TitlebarStyle::Custom,
-                    // Ignored unless the caption is transparent; it moves the
-                    // traffic lights AppKit keeps drawing into the title bar
-                    // band the app puts in the caption's place.
-                    traffic_light_position: (titlebar == TitlebarStyle::Custom)
-                        .then_some(TRAFFIC_LIGHT_ORIGIN),
-                }),
-                // Only the Linux backends read this. `appears_transparent`
-                // above means nothing to X11 and Wayland: the caption stays the
-                // compositor's until the window asks for client-side
-                // decorations outright. gpui falls back to server decorations
-                // on its own when no compositor is present, and
-                // [`draws_own_titlebar`] follows what the window actually got.
-                window_decorations: (titlebar == TitlebarStyle::Custom)
-                    .then_some(gpui::WindowDecorations::Client),
-                // The shadow band the frame will carry, announced before the
-                // window is mapped: X11 window managers disagree about extents
-                // that only arrive with the first frame, and xfwm4 shrank the
-                // window by the band on every launch.
-                client_inset: chrome::opening_client_inset(chrome_style(titlebar)),
-                window_min_size: Some(min_window_size()),
-                app_id: Some(APP_ID.into()),
-                // A translucent or blurred window needs the platform surface to
-                // permit alpha; the body then tints its own background.
-                window_background: window_appearance(&settings.window),
-                ..Default::default()
-            },
-            |window, cx| {
-                let workspace = cx.new(|cx| Workspace::new(titlebar, window, cx));
-                let handle = workspace.read(cx).focus_handle.clone();
-                window.focus(&handle, cx);
-                apply_caption_theme(window, &theme(cx), cx);
-                workspace
-            },
-        )
-        .expect("failed to open the rudbgen window");
-
-        cx.activate(true);
+        // The window opens in a turn of its own, and dropping the task before
+        // then would cancel it.
+        cx.spawn(async move |cx| {
+            // Asked for again while Windows has no desktop to show it on.
+            rugpui_shell::open_first_window(cx, move |cx| open_main_window(&settings, cx))
+                .await
+                .expect("failed to open the rudbgen window");
+            cx.update(|cx| cx.activate(true));
+        })
+        .detach();
     });
+}
+
+/// Opens the window the launch shows, where and how `settings` left it.
+fn open_main_window(
+    settings: &AppSettings,
+    cx: &mut App,
+) -> Task<anyhow::Result<gpui::WindowHandle<Workspace>>> {
+    let bounds = window_bounds(&settings.window, cx);
+    // Read once, here: `appears_transparent` is what strips the platform
+    // caption, and both Windows and macOS decide that when the window is
+    // created. Changing the setting later cannot reach an open window,
+    // which is why the settings dialog has to say a restart is needed.
+    let titlebar = settings.window.titlebar;
+    cx.open_window(
+        WindowOptions {
+            window_bounds: Some(bounds),
+            titlebar: Some(TitlebarOptions {
+                title: Some(APP_NAME.into()),
+                appears_transparent: titlebar == TitlebarStyle::Custom,
+                // Ignored unless the caption is transparent; it moves the
+                // traffic lights AppKit keeps drawing into the title bar
+                // band the app puts in the caption's place.
+                traffic_light_position: (titlebar == TitlebarStyle::Custom)
+                    .then_some(TRAFFIC_LIGHT_ORIGIN),
+            }),
+            // Only the Linux backends read this. `appears_transparent`
+            // above means nothing to X11 and Wayland: the caption stays the
+            // compositor's until the window asks for client-side
+            // decorations outright. gpui falls back to server decorations
+            // on its own when no compositor is present, and
+            // [`draws_own_titlebar`] follows what the window actually got.
+            window_decorations: (titlebar == TitlebarStyle::Custom)
+                .then_some(gpui::WindowDecorations::Client),
+            // The shadow band the frame will carry, announced before the
+            // window is mapped: X11 window managers disagree about extents
+            // that only arrive with the first frame, and xfwm4 shrank the
+            // window by the band on every launch.
+            client_inset: chrome::opening_client_inset(chrome_style(titlebar)),
+            window_min_size: Some(min_window_size()),
+            app_id: Some(APP_ID.into()),
+            // A translucent or blurred window needs the platform surface to
+            // permit alpha; the body then tints its own background.
+            window_background: window_appearance(&settings.window),
+            ..Default::default()
+        },
+        move |window, cx| {
+            let workspace = cx.new(|cx| Workspace::new(titlebar, window, cx));
+            let handle = workspace.read(cx).focus_handle.clone();
+            window.focus(&handle, cx);
+            apply_caption_theme(window, &theme(cx), cx);
+            workspace
+        },
+    )
 }

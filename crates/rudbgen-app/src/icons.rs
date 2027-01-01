@@ -18,8 +18,8 @@
 //! nothing extra to ship. Cargo tracks the embedded files itself, so an edited
 //! icon rebuilds the crate without help from `build.rs`.
 //!
-//! Only the marks that are *rudbgen's* are here. The four caption glyphs a
-//! self-drawn title bar needs are the same four files in every application that
+//! Only the marks that are *rudbgen's* are here. The caption glyphs a
+//! self-drawn title bar needs are the same files in every application that
 //! draws one, so they come from
 //! [`rugpui_shell::WINDOW_CONTROL_ICONS`](rugpui_shell::WINDOW_CONTROL_ICONS) and
 //! [`ICONS`] concatenates the two tables.
@@ -435,11 +435,14 @@ mod tests {
     #[test]
     fn listing_returns_both_tables() {
         assert_eq!(ICONS.list("icons/").unwrap().len(), ICONS.len());
-        // rudbgen's own marks, the products' logos, the four caption glyphs the
-        // shell owns, and the widget kit's two disclosure carets.
+        // rudbgen's own marks, the products' logos, the caption glyphs the
+        // shell owns, and the widget kit's disclosure carets.
         assert_eq!(
             ICONS.len(),
-            APP_ICONS.len() + DRIVER_MARKS.len() + 4 + rugpui::ICONS.len()
+            APP_ICONS.len()
+                + DRIVER_MARKS.len()
+                + rugpui_shell::WINDOW_CONTROL_ICONS.len()
+                + rugpui::ICONS.len()
         );
     }
 

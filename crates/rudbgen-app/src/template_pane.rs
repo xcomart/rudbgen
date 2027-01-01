@@ -1991,7 +1991,7 @@ mod tests {
 
     #[gpui::test]
     fn wheel_scrolling_either_side_keeps_the_preview_and_source_together(cx: &mut TestAppContext) {
-        use gpui::{Modifiers, ScrollDelta, ScrollWheelEvent, TouchPhase};
+        use gpui::{Modifiers, ScrollDelta, ScrollEvent, TouchPhase};
         use rugpui::scrollbar::ScrollbarAxis;
 
         let source = format!("{}\n", "source ".repeat(60)).repeat(200);
@@ -2032,11 +2032,12 @@ mod tests {
             for selector in ["template-source", "template-preview-source"] {
                 let position = cx.debug_bounds(selector).unwrap().center();
                 cx.simulate_mouse_move(position, None, Modifiers::none());
-                cx.simulate_event(ScrollWheelEvent {
+                cx.simulate_event(ScrollEvent {
                     position,
                     delta: ScrollDelta::Lines(delta),
                     modifiers: Modifiers::none(),
                     touch_phase: TouchPhase::Moved,
+                    ..Default::default()
                 });
                 cx.run_until_parked();
                 previous = cx.update(|_, cx| {

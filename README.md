@@ -240,13 +240,10 @@ draws its own title bar, the self-updater, the about and update dialogs, the
 palette catalogs and their editor, the split-pane tree and the pieces a
 settings form is built out of. It knows nothing about rudbgen — the name, the
 version, the release endpoints, the words and the ignored-release tag are
-injected at start-up. rugpui also vendors the gpui these widgets are written
-against: a pinned
-revision of Zed's monorepo rather than crates.io, whose newest release (0.2.2)
-predates the split of the crate into a platform-independent core, a
-`gpui_platform` facade and per-OS backends, with four crates patched on top of
-it for the live title-bar switch, three X11 fixes and a macOS 26 blur fix
-upstream has no answer for.
+injected at start-up. rugpui also vendors four crates of the gpui these widgets
+are written against, patched for the live title-bar switch, three X11 fixes and
+a macOS 26 blur fix upstream has no answer for; the rest of gpui comes from
+crates.io.
 The root [`Cargo.toml`](Cargo.toml) explains why the patch table here has to
 point at rugpui's copies rather than carry its own.
 
@@ -256,7 +253,7 @@ The heavy lifting is done by these projects:
 
 | Library | Role | License |
 | --- | --- | --- |
-| [gpui](https://github.com/zed-industries/zed/tree/main/crates/gpui) | GPU-accelerated UI framework, from the Zed editor (a pinned git revision, partly vendored and patched in rugpui) | Apache-2.0 |
+| [gpui](https://github.com/zed-industries/gpui) | GPU-accelerated UI framework, from the makers of the Zed editor (partly vendored and patched in rugpui) | Apache-2.0 |
 | [jni](https://github.com/jni-rs/jni-rs) | Starts the embedded JVM and calls into the JDBC bridge | MIT OR Apache-2.0 |
 | [Gson](https://github.com/google/gson) | The bridge's one Java dependency: JSON for metadata and requests | Apache-2.0 |
 | [russh](https://github.com/warp-tech/russh) | Pure-Rust SSH client behind the tunnels, through rudbkit | Apache-2.0 |

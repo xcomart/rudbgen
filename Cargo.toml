@@ -40,13 +40,13 @@ members = ["crates/*"]
 # gpui crates below can be overridden by path the same way if they, too, are
 # being edited locally.
 [patch.crates-io]
-gpui = { git = "https://github.com/xcomart/rugpui", rev = "41177fce7505b7d3be706f5040db67cff6e28f46" }
-gpui_platform_linux = { git = "https://github.com/xcomart/rugpui", rev = "41177fce7505b7d3be706f5040db67cff6e28f46" }
-gpui_platform_macos = { git = "https://github.com/xcomart/rugpui", rev = "41177fce7505b7d3be706f5040db67cff6e28f46" }
-gpui_platform_windows = { git = "https://github.com/xcomart/rugpui", rev = "41177fce7505b7d3be706f5040db67cff6e28f46" }
+gpui = { git = "https://github.com/xcomart/rugpui", rev = "ee4077e46abfaa2c06500f10b7f413107c516724" }
+gpui_platform_linux = { git = "https://github.com/xcomart/rugpui", rev = "ee4077e46abfaa2c06500f10b7f413107c516724" }
+gpui_platform_macos = { git = "https://github.com/xcomart/rugpui", rev = "ee4077e46abfaa2c06500f10b7f413107c516724" }
+gpui_platform_windows = { git = "https://github.com/xcomart/rugpui", rev = "ee4077e46abfaa2c06500f10b7f413107c516724" }
 
 [workspace.package]
-version = "0.2.13"
+version = "0.2.14"
 edition = "2024"
 license = "MIT"
 authors = ["rudbgen contributors"]
@@ -199,10 +199,10 @@ jni = { version = "0.22", features = ["invocation"] }
 #
 # All four are built on `rugpui` and taken at one revision along with the gpui the
 # patch table at the top of this file points at.
-rugpui = { git = "https://github.com/xcomart/rugpui", rev = "41177fce7505b7d3be706f5040db67cff6e28f46" }
-rugpui-grid = { git = "https://github.com/xcomart/rugpui", rev = "41177fce7505b7d3be706f5040db67cff6e28f46" }
-rugpui-editor = { git = "https://github.com/xcomart/rugpui", rev = "41177fce7505b7d3be706f5040db67cff6e28f46" }
-rugpui-shell = { git = "https://github.com/xcomart/rugpui", rev = "41177fce7505b7d3be706f5040db67cff6e28f46" }
+rugpui = { git = "https://github.com/xcomart/rugpui", rev = "ee4077e46abfaa2c06500f10b7f413107c516724" }
+rugpui-grid = { git = "https://github.com/xcomart/rugpui", rev = "ee4077e46abfaa2c06500f10b7f413107c516724" }
+rugpui-editor = { git = "https://github.com/xcomart/rugpui", rev = "ee4077e46abfaa2c06500f10b7f413107c516724" }
+rugpui-shell = { git = "https://github.com/xcomart/rugpui", rev = "ee4077e46abfaa2c06500f10b7f413107c516724" }
 
 # --- internal crates ---
 rudbgen-core = { path = "crates/rudbgen-core" }

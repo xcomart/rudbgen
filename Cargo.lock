@@ -2517,7 +2517,7 @@ dependencies = [
 [[package]]
 name = "gpui"
 version = "0.3.0"
-source = "git+https://github.com/xcomart/rugpui?rev=b44a4b0dbe74cd269f82225218a6f9c626e22b1a#b44a4b0dbe74cd269f82225218a6f9c626e22b1a"
+source = "git+https://github.com/xcomart/rugpui?rev=41177fce7505b7d3be706f5040db67cff6e28f46#41177fce7505b7d3be706f5040db67cff6e28f46"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -2719,7 +2719,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_linux"
 version = "0.3.0"
-source = "git+https://github.com/xcomart/rugpui?rev=b44a4b0dbe74cd269f82225218a6f9c626e22b1a#b44a4b0dbe74cd269f82225218a6f9c626e22b1a"
+source = "git+https://github.com/xcomart/rugpui?rev=41177fce7505b7d3be706f5040db67cff6e28f46#41177fce7505b7d3be706f5040db67cff6e28f46"
 dependencies = [
  "accesskit",
  "accesskit_unix",
@@ -2762,7 +2762,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_macos"
 version = "0.3.0"
-source = "git+https://github.com/xcomart/rugpui?rev=b44a4b0dbe74cd269f82225218a6f9c626e22b1a#b44a4b0dbe74cd269f82225218a6f9c626e22b1a"
+source = "git+https://github.com/xcomart/rugpui?rev=41177fce7505b7d3be706f5040db67cff6e28f46#41177fce7505b7d3be706f5040db67cff6e28f46"
 dependencies = [
  "accesskit",
  "accesskit_macos",
@@ -2832,7 +2832,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_windows"
 version = "0.3.0"
-source = "git+https://github.com/xcomart/rugpui?rev=b44a4b0dbe74cd269f82225218a6f9c626e22b1a#b44a4b0dbe74cd269f82225218a6f9c626e22b1a"
+source = "git+https://github.com/xcomart/rugpui?rev=41177fce7505b7d3be706f5040db67cff6e28f46#41177fce7505b7d3be706f5040db67cff6e28f46"
 dependencies = [
  "accesskit",
  "accesskit_windows",
@@ -5866,7 +5866,7 @@ dependencies = [
 [[package]]
 name = "rugpui"
 version = "0.1.21"
-source = "git+https://github.com/xcomart/rugpui?rev=b44a4b0dbe74cd269f82225218a6f9c626e22b1a#b44a4b0dbe74cd269f82225218a6f9c626e22b1a"
+source = "git+https://github.com/xcomart/rugpui?rev=41177fce7505b7d3be706f5040db67cff6e28f46#41177fce7505b7d3be706f5040db67cff6e28f46"
 dependencies = [
  "anyhow",
  "gpui",
@@ -5880,7 +5880,7 @@ dependencies = [
 [[package]]
 name = "rugpui-editor"
 version = "0.1.21"
-source = "git+https://github.com/xcomart/rugpui?rev=b44a4b0dbe74cd269f82225218a6f9c626e22b1a#b44a4b0dbe74cd269f82225218a6f9c626e22b1a"
+source = "git+https://github.com/xcomart/rugpui?rev=41177fce7505b7d3be706f5040db67cff6e28f46#41177fce7505b7d3be706f5040db67cff6e28f46"
 dependencies = [
  "gpui",
  "log",
@@ -5893,7 +5893,7 @@ dependencies = [
 [[package]]
 name = "rugpui-grid"
 version = "0.1.21"
-source = "git+https://github.com/xcomart/rugpui?rev=b44a4b0dbe74cd269f82225218a6f9c626e22b1a#b44a4b0dbe74cd269f82225218a6f9c626e22b1a"
+source = "git+https://github.com/xcomart/rugpui?rev=41177fce7505b7d3be706f5040db67cff6e28f46#41177fce7505b7d3be706f5040db67cff6e28f46"
 dependencies = [
  "gpui",
  "rugpui",
@@ -5903,7 +5903,7 @@ dependencies = [
 [[package]]
 name = "rugpui-shell"
 version = "0.1.21"
-source = "git+https://github.com/xcomart/rugpui?rev=b44a4b0dbe74cd269f82225218a6f9c626e22b1a#b44a4b0dbe74cd269f82225218a6f9c626e22b1a"
+source = "git+https://github.com/xcomart/rugpui?rev=41177fce7505b7d3be706f5040db67cff6e28f46#41177fce7505b7d3be706f5040db67cff6e28f46"
 dependencies = [
  "anyhow",
  "futures",
